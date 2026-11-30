@@ -6,10 +6,13 @@ import { Card } from "@/components/ui/card"
 import { AnalyzeAllButton } from "@/components/unsorted/analyze-all-button"
 import { AnalyzeConcurrencyBadge } from "@/components/unsorted/analyze-concurrency-badge"
 import AnalyzeForm from "@/components/unsorted/analyze-form"
+import type { OnBehalfChoices } from "@/components/unsorted/on-behalf-fields"
 import { getActor, listMembers } from "@/lib/access"
 import { getCurrentUser } from "@/lib/auth"
 import config from "@/lib/config"
+import { isMasterAdminEmail } from "@/lib/master-admin"
 import { getCurrencies } from "@/models/currencies"
+import { departmentsByPerson, listDepartments } from "@/models/gl-departments"
 import { glFormChoices } from "@/lib/gl-options"
 import { getFields } from "@/models/fields"
 import { getUnsortedFiles } from "@/models/files"
@@ -32,9 +35,31 @@ export default async function UnsortedPage({
   const { submittedById } = await searchParams
   const [user, actor] = await Promise.all([getCurrentUser(), getActor()])
   const isAccounts = actor.effectiveRole === "accounts"
-  const employee =
-    isAccounts && submittedById ? (await listMembers()).find((member) => member.id === submittedById) : undefined
+  const members = isAccounts ? await listMembers() : []
+  const employee = submittedById ? members.find((member) => member.id === submittedById) : undefined
   const files = await getUnsortedFiles(user.id, employee?.id)
+
+  // Accounts confirm whose expense each receipt is and can spread the cost over departments.
+  let onBehalf: Omit<OnBehalfChoices, "defaultCcUserId"> | null = null
+  if (isAccounts) {
+    const [departments, byPerson] = await Promise.all([listDepartments(user.id), departmentsByPerson(user.id)])
+    onBehalf = {
+      people: members.map((member) => ({ id: member.id, name: member.name, email: member.email })),
+      departments: departments.map((department) => ({ code: department.code, name: department.name })),
+      homeByPerson: Object.fromEntries(
+        members.map((member) => {
+          const list = byPerson.get(member.id) ?? []
+          return [member.id, (list.find((department) => department.isDefault) ?? list[0])?.code ?? null]
+        })
+      ),
+    }
+  }
+  // Same rule as saving: a cardholder's own upload is on their own card, anything else starts unassigned.
+  const defaultCcUserFor = (uploaderId: string | null) => {
+    const uploader = members.find((member) => member.id === uploaderId)
+    if (!uploader || isMasterAdminEmail(uploader.email)) return null
+    return uploader.role === "cardholder" || uploader.role === "sales" ? uploader.id : null
+  }
   const { options, picker } = await glFormChoices(actor)
   const categories = options.map((option) => ({ code: option.code, name: option.name, color: option.color }))
   const projects = await getProjects(user.id)
@@ -116,6 +141,7 @@ export default async function UnsortedPage({
                 settings={settings}
                 analyzeConcurrency={analyzeConcurrency}
                 autoAnalyze={llmReady}
+                accounts={onBehalf ? { ...onBehalf, defaultCcUserId: defaultCcUserFor(file.submittedById) } : null}
               />
             </div>
           </Card>

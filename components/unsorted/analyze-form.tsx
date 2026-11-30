@@ -12,6 +12,7 @@ import { FormSelectCurrency } from "@/components/forms/select-currency"
 import { FormSelectProject } from "@/components/forms/select-project"
 import { DocumentKindTag } from "@/components/transactions/document-kind-tag"
 import { GlDepartmentPicker } from "@/components/transactions/gl-department-picker"
+import { OnBehalfFields, type OnBehalfChoices } from "@/components/unsorted/on-behalf-fields"
 import type { GlPicker } from "@/lib/gl-options"
 import { FormSelectType } from "@/components/forms/select-type"
 import { NetAmountAfterGst } from "@/components/forms/net-amount-after-gst"
@@ -23,8 +24,10 @@ import { requestFileAnalysis } from "@/lib/analyze-client"
 import { analyzeLimiter, analyzeProgress } from "@/lib/analyze-queue"
 import { isFieldShownInForm } from "@/lib/field-validation"
 import { Category, Currency, Field, File, Project, Transaction } from "@/prisma/client"
+import { receiptsInOutput } from "@/lib/multi-receipt"
 import { format } from "date-fns"
 import { ArrowDownToLine, Brain, Loader2, Trash2 } from "lucide-react"
+import { useRouter } from "next/navigation"
 import { startTransition, useEffect, useActionState, useMemo, useRef, useState } from "react"
 import { useFormStatus } from "react-dom"
 import { DuplicateModal } from "../transactions/duplicate-modal"
@@ -60,6 +63,7 @@ export default function AnalyzeForm({
   settings,
   analyzeConcurrency,
   autoAnalyze = false,
+  accounts = null,
 }: {
   file: File
   categories: Pick<Category, "code" | "name" | "color">[]
@@ -70,9 +74,16 @@ export default function AnalyzeForm({
   settings: Record<string, string>
   analyzeConcurrency: number
   autoAnalyze?: boolean
+  /** Accounts only: who the expense is for, and the departments that carry the cost. */
+  accounts?: OnBehalfChoices | null
 }) {
   const { showNotification } = useNotification()
+  const router = useRouter()
   const [isAnalyzing, setIsAnalyzing] = useState(false)
+  // Cardholders upload one receipt at a time. If the image seems to hold several, they are asked to split it up.
+  const [multipleReceipts, setMultipleReceipts] = useState(() =>
+    accounts ? 0 : receiptsInOutput(file.cachedParseResult).length
+  )
   const [hasAnalyzed, setHasAnalyzed] = useState(
     Object.keys(file.cachedParseResult || {}).length > 0
   )
@@ -234,8 +245,18 @@ export default function AnalyzeForm({
 
       if (!results.success) {
         setAnalyzeError(results.error ? results.error : "Something went wrong...")
+      } else if (results.data?.splitInto) {
+        // Accounts: this image held several receipts and is now one entry each. Reload the list to show them.
+        showNotification({
+          code: "global.banner",
+          message: `Found ${results.data.splitInto} receipts in one image. Each is now its own entry.`,
+          type: "success",
+        })
+        router.refresh()
+        return
       } else {
         setHasAnalyzed(true)
+        setMultipleReceipts(accounts ? 0 : (results.data?.multipleReceipts ?? 0))
         const nonEmptyFields = Object.fromEntries(
           Object.entries(results.data?.output || {}).filter(([, value]) => value !== null && value !== undefined && value !== "")
         )
@@ -292,6 +313,13 @@ export default function AnalyzeForm({
             </>
           )}
         </Button>
+      )}
+
+      {multipleReceipts > 1 && (
+        <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          This image seems to show {multipleReceipts} receipts. Please upload each receipt as its own image, so each one
+          is claimed separately.
+        </div>
       )}
 
       {analyzeError && (
@@ -461,6 +489,8 @@ export default function AnalyzeForm({
               <input type="hidden" name="projectCode" value={formData.projectCode} />
             ))}
         </div>
+
+        {accounts && <OnBehalfFields key={file.id} {...accounts} />}
 
         {isFieldShownInForm(fieldMap.note) ? (
           <FormInput

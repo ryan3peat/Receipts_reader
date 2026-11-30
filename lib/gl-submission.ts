@@ -27,10 +27,23 @@ export async function glPatchFromForm(form: FormData, mode: "create" | "update")
   const splitsRaw = String(form.get("departmentSplits") ?? "").trim()
 
   if (actor.effectiveRole === "accounts") {
-    // Accounts choose the NR code themselves. A new receipt starts with no department split, which
+    // Accounts choose the NR code themselves. With no split sent, a new receipt starts without one, which
     // falls back to the cardholder's default department at export. Editing leaves the split alone.
     const patch: GlPatch = { categoryCode: submitted || null }
-    if (mode === "create") patch.departmentSplits = null
+    if (splitsRaw) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(splitsRaw)
+      } catch {
+        return { ok: false, error: "The department split could not be read. Try again." }
+      }
+      const departments = await listDepartments(actor.companyUser.id)
+      const checked = normalizeSplits(parseSplits(parsed) ?? [], new Set(departments.map((item) => item.code)))
+      if (!checked.ok) return checked
+      patch.departmentSplits = checked.splits
+    } else if (mode === "create") {
+      patch.departmentSplits = null
+    }
     return { ok: true, patch }
   }
 

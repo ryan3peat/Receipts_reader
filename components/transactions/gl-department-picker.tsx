@@ -17,16 +17,139 @@ type Props = {
   title?: string
 }
 
+type ChargeToProps = {
+  departments: { code: string; name: string }[]
+  /** The department that is charged when nothing is changed. It gets a small tag. */
+  homeCode: string | undefined
+  homeLabel?: string
+  checked: string[]
+  percents: Record<string, number>
+  /** Lets the last department be removed. An empty list means the receipt is not split. */
+  allowEmpty?: boolean
+  emptyHint?: string
+  onDepartments: (next: string[]) => void
+  onPercents: (next: Record<string, number>) => void
+}
+
+/** The departments a receipt is charged to, with a percentage each once there is more than one. */
+export function ChargeTo({
+  departments,
+  homeCode,
+  homeLabel = "yours",
+  checked,
+  percents,
+  allowEmpty = false,
+  emptyHint,
+  onDepartments,
+  onPercents,
+}: ChargeToProps) {
+  const [addOpen, setAddOpen] = useState(false)
+  const nameOf = useMemo(() => new Map(departments.map((department) => [department.code, department.name])), [departments])
+  const others = departments.filter((department) => !checked.includes(department.code))
+  const total = checked.reduce((sum, item) => sum + (percents[item] ?? 0), 0)
+  const canRemove = checked.length > 1 || (allowEmpty && checked.length > 0)
+
+  function addDepartment(departmentCode: string) {
+    if (checked.includes(departmentCode)) return
+    onDepartments([...checked, departmentCode])
+    setAddOpen(false)
+  }
+
+  function removeDepartment(departmentCode: string) {
+    if (!canRemove) return
+    onDepartments(checked.filter((item) => item !== departmentCode))
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium">Charge to</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {checked.map((departmentCode) => {
+          const isHome = homeCode === departmentCode
+          return (
+            <span
+              key={departmentCode}
+              className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-3 py-1 text-sm"
+            >
+              <span className="font-medium">{nameOf.get(departmentCode) ?? departmentCode}</span>
+              {isHome && <span className="text-xs text-muted-foreground">{homeLabel}</span>}
+              {checked.length > 1 && (
+                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={percents[departmentCode] ?? 0}
+                    onChange={(event) =>
+                      onPercents({
+                        ...percents,
+                        [departmentCode]: Number.parseInt(event.target.value || "0", 10),
+                      })
+                    }
+                    className="w-12 rounded-md border bg-background px-1 py-0.5 text-right text-foreground"
+                    aria-label={`Percent for ${nameOf.get(departmentCode) ?? departmentCode}`}
+                  />
+                  %
+                </span>
+              )}
+              {canRemove && (
+                <button
+                  type="button"
+                  className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                  title="Remove department"
+                  onClick={() => removeDepartment(departmentCode)}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </span>
+          )
+        })}
+
+        {checked.length === 0 && emptyHint && <span className="text-xs text-muted-foreground">{emptyHint}</span>}
+
+        {others.length > 0 && (
+          <Popover open={addOpen} onOpenChange={setAddOpen}>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="outline" size="sm" className="h-8 rounded-full px-3">
+                <Plus className="h-3.5 w-3.5" />
+                {checked.length === 0 ? "Add department" : "Add others"}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-64 p-2">
+              <p className="px-2 pb-2 text-xs text-muted-foreground">Split this receipt with another department</p>
+              <div className="max-h-56 space-y-1 overflow-y-auto">
+                {others.map((department) => (
+                  <button
+                    key={department.code}
+                    type="button"
+                    className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+                    onClick={() => addDepartment(department.code)}
+                  >
+                    {department.name}
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
+      </div>
+      {checked.length > 1 && (
+        <p className={`text-xs ${total === 100 ? "text-green-600" : "text-red-600"}`}>
+          {total === 100 ? "Splitting across departments, 100%" : `Adds up to ${total}%, it needs to be 100%`}
+        </p>
+      )}
+    </div>
+  )
+}
+
 // Default charge is the cardholder's own department, shown as a tag.
 // "Add others" lets them split the receipt across more departments.
 // The category list only offers names shown to every ticked department.
 export function GlDepartmentPicker({ picker, initialCode, initialSplits, title = "Category" }: Props) {
   const knownCodes = new Set(picker.departments.map((department) => department.code))
   const home = picker.departments.find((department) => department.isDefault) ?? picker.departments[0]
-  const nameOf = useMemo(
-    () => new Map(picker.departments.map((department) => [department.code, department.name])),
-    [picker.departments]
-  )
 
   const [checked, setChecked] = useState<string[]>(() => {
     const valid = (initialSplits ?? []).filter((split) => knownCodes.has(split.code))
@@ -44,30 +167,16 @@ export function GlDepartmentPicker({ picker, initialCode, initialSplits, title =
     const member = picker.fields.find((field) => initialCode && field.members.includes(initialCode))
     return member?.key ?? ""
   })
-  const [addOpen, setAddOpen] = useState(false)
 
   const available = picker.fields.filter((field) => checked.every((item) => field.departments.includes(item)))
   const effectiveCode = available.some((field) => field.key === code) ? code : (available[0]?.key ?? "")
   const splits: DepartmentSplit[] = checked.map((item) => ({ code: item, percent: percents[item] ?? 0 }))
-  const total = splits.reduce((sum, split) => sum + split.percent, 0)
-  const others = picker.departments.filter((department) => !checked.includes(department.code))
 
   function setDepartments(next: string[]) {
     if (next.length === 0) return
     const ordered = picker.departments.map((department) => department.code).filter((item) => next.includes(item))
     setChecked(ordered)
     setPercents(Object.fromEntries(equalSplits(ordered).map((split) => [split.code, split.percent])))
-  }
-
-  function addDepartment(departmentCode: string) {
-    if (checked.includes(departmentCode)) return
-    setDepartments([...checked, departmentCode])
-    setAddOpen(false)
-  }
-
-  function removeDepartment(departmentCode: string) {
-    if (checked.length <= 1) return
-    setDepartments(checked.filter((item) => item !== departmentCode))
   }
 
   return (
@@ -93,84 +202,14 @@ export function GlDepartmentPicker({ picker, initialCode, initialSplits, title =
         )}
       </div>
 
-      <div className="space-y-2">
-        <p className="text-sm font-medium">Charge to</p>
-        <div className="flex flex-wrap items-center gap-2">
-          {checked.map((departmentCode) => {
-            const isHome = home?.code === departmentCode
-            return (
-              <span
-                key={departmentCode}
-                className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-3 py-1 text-sm"
-              >
-                <span className="font-medium">{nameOf.get(departmentCode) ?? departmentCode}</span>
-                {isHome && <span className="text-xs text-muted-foreground">yours</span>}
-                {checked.length > 1 && (
-                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={percents[departmentCode] ?? 0}
-                      onChange={(event) =>
-                        setPercents({
-                          ...percents,
-                          [departmentCode]: Number.parseInt(event.target.value || "0", 10),
-                        })
-                      }
-                      className="w-12 rounded-md border bg-background px-1 py-0.5 text-right text-foreground"
-                      aria-label={`Percent for ${nameOf.get(departmentCode) ?? departmentCode}`}
-                    />
-                    %
-                  </span>
-                )}
-                {checked.length > 1 && (
-                  <button
-                    type="button"
-                    className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
-                    title="Remove department"
-                    onClick={() => removeDepartment(departmentCode)}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </span>
-            )
-          })}
-
-          {others.length > 0 && (
-            <Popover open={addOpen} onOpenChange={setAddOpen}>
-              <PopoverTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-8 rounded-full px-3">
-                  <Plus className="h-3.5 w-3.5" />
-                  Add others
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="start" className="w-64 p-2">
-                <p className="px-2 pb-2 text-xs text-muted-foreground">Split this receipt with another department</p>
-                <div className="max-h-56 space-y-1 overflow-y-auto">
-                  {others.map((department) => (
-                    <button
-                      key={department.code}
-                      type="button"
-                      className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
-                      onClick={() => addDepartment(department.code)}
-                    >
-                      {department.name}
-                    </button>
-                  ))}
-                </div>
-              </PopoverContent>
-            </Popover>
-          )}
-        </div>
-        {checked.length > 1 && (
-          <p className={`text-xs ${total === 100 ? "text-green-600" : "text-red-600"}`}>
-            {total === 100 ? "Splitting across departments, 100%" : `Adds up to ${total}%, it needs to be 100%`}
-          </p>
-        )}
-      </div>
+      <ChargeTo
+        departments={picker.departments}
+        homeCode={home?.code}
+        checked={checked}
+        percents={percents}
+        onDepartments={setDepartments}
+        onPercents={setPercents}
+      />
 
       <input type="hidden" name="categoryCode" value={effectiveCode} />
       <input type="hidden" name="departmentSplits" value={JSON.stringify(splits)} />

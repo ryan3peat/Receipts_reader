@@ -61,7 +61,8 @@ export const createFile = async (userId: string, data: any) => {
     data: {
       ...fields,
       userId,
-      submittedById: actor.user.id,
+      // A copy made on someone's behalf, such as one receipt split out of an image, keeps its uploader.
+      submittedById: fields.submittedById ?? actor.user.id,
     },
   })
   if (content) {

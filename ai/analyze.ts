@@ -3,6 +3,7 @@
 import { ActionState } from "@/lib/actions"
 import { normalizeDocumentKind } from "@/lib/document-kind"
 import { prisma } from "@/lib/db"
+import { receiptsInOutput } from "@/lib/multi-receipt"
 import { updateFile } from "@/models/files"
 import { getLLMSettings, getSettings } from "@/models/settings"
 import { AnalyzeAttachment } from "./attachments"
@@ -11,6 +12,10 @@ import { requestLLM } from "./providers/llmProvider"
 export type AnalysisResult = {
   output: Record<string, string>
   tokensUsed: number
+  /** Accounts only: the file held several receipts and was split into this many separate entries. */
+  splitInto?: number
+  /** Cardholders: the image seems to hold this many receipts. It is not split. */
+  multipleReceipts?: number
 }
 
 export async function analyzeTransaction(
@@ -40,6 +45,7 @@ export async function analyzeTransaction(
     const documentKind = normalizeDocumentKind(result.documentKind)
     if (documentKind) result.documentKind = documentKind
     else delete result.documentKind
+    await cleanReceipts(userId, result)
 
     console.log("LLM response:", result)
     console.log("LLM tokens used:", tokensUsed)
@@ -60,6 +66,23 @@ export async function analyzeTransaction(
       error: error instanceof Error ? error.message : "Failed to analyze invoice",
     }
   }
+}
+
+// Several receipts in one file each get the same clean-up as a single receipt. A file with one receipt keeps no list.
+async function cleanReceipts(userId: string, result: Record<string, string>) {
+  const loose = result as unknown as Record<string, unknown>
+  const receipts = receiptsInOutput(loose)
+  if (receipts.length === 0) {
+    delete loose.receipts
+    return
+  }
+  for (const receipt of receipts) {
+    await keepOwnedCodes(userId, receipt as Record<string, string>)
+    const kind = normalizeDocumentKind(receipt.documentKind)
+    if (kind) receipt.documentKind = kind
+    else delete receipt.documentKind
+  }
+  loose.receipts = receipts
 }
 
 async function keepOwnedCodes(userId: string, result: Record<string, string>) {

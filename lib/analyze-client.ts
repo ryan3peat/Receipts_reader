@@ -6,7 +6,7 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 type AnalysisResponse = {
   success: boolean
   error?: string | null
-  data?: { output?: Record<string, unknown>; tokensUsed?: number } | null
+  data?: { output?: Record<string, unknown>; tokensUsed?: number; splitInto?: number; multipleReceipts?: number } | null
 }
 
 const inFlight = new Map<string, Promise<AnalysisResponse>>()

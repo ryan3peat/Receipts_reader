@@ -1,6 +1,7 @@
 "use server"
 
 import { readableFormError, transactionFormSchema } from "@/forms/transactions"
+import { getActor } from "@/lib/access"
 import { ActionState } from "@/lib/actions"
 import { glPatchFromForm } from "@/lib/gl-submission"
 import { getCurrentUser } from "@/lib/auth"
@@ -22,7 +23,7 @@ import {
   updateTransactionFiles,
   findDuplicateTransaction,
 } from "@/models/transactions"
-import { updateUser } from "@/models/users"
+import { getUserById, updateUser } from "@/models/users"
 import { Transaction } from "@/prisma/client"
 import { randomUUID } from "crypto"
 import { mkdir, readFile, rename } from "fs/promises"
@@ -74,9 +75,19 @@ export async function saveFileAsTransactionAction(
       }
     }
 
+    // Only Accounts say whose expense this is. Without a choice, a cardholder's own upload stays on their card.
+    const actor = await getActor()
+    const ccChoice = formData.get("ccUserId")
+    let ccUserId: string | null | undefined
+    if (actor.effectiveRole === "accounts" && typeof ccChoice === "string") {
+      if (ccChoice && !(await getUserById(ccChoice))) return { success: false, error: "Choose the CC user from the list" }
+      ccUserId = ccChoice || null
+    }
+
     // Keep ownership with whoever uploaded the receipt, even when Accounts reviews and saves it.
     const transaction = await createTransaction(user.id, transactionData, {
       submittedById: file.submittedById || undefined,
+      ...(ccUserId !== undefined ? { ccUserId } : {}),
     })
 
     // Move file to processed location
