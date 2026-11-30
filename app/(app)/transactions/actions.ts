@@ -1,7 +1,7 @@
 "use server"
 
 import { readableFormError, transactionFormSchema } from "@/forms/transactions"
-import { requireAccounts } from "@/lib/access"
+import { getActor, requireAccounts } from "@/lib/access"
 import { ActionState } from "@/lib/actions"
 import { getCurrentUser, isSubscriptionExpired } from "@/lib/auth"
 import { missingRequiredFormFieldNames } from "@/lib/field-validation"
@@ -111,10 +111,17 @@ export async function saveTransactionAction(
     const gl = await glPatchFromForm(formData, "update")
     if (!gl.ok) return { success: false, error: gl.error }
 
-    const transaction = await updateTransaction(transactionId, user.id, {
-      ...validatedForm.data,
-      ...gl.patch,
-    } as TransactionData)
+    // Only Accounts choose the CC user. An empty choice clears it.
+    const ccChoice = formData.get("ccUserId")
+    const actor = await getActor()
+    const ccUserId = actor.effectiveRole === "accounts" && typeof ccChoice === "string" ? ccChoice || null : undefined
+
+    const transaction = await updateTransaction(
+      transactionId,
+      user.id,
+      { ...validatedForm.data, ...gl.patch } as TransactionData,
+      { ccUserId }
+    )
 
     scheduleRematchForTransaction(user.id, {
       submittedById: transaction.submittedById,

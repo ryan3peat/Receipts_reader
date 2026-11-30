@@ -9,6 +9,7 @@ import { NewTransactionDialog } from "@/components/transactions/new"
 import { Pagination } from "@/components/transactions/pagination"
 import { getCurrentUser } from "@/lib/auth"
 import { getCategories } from "@/models/categories"
+import { OWNER_FIELD_CODES } from "@/models/defaults-data"
 import { getFields } from "@/models/fields"
 import { getProjects } from "@/models/projects"
 import { getTransactions, TransactionFilters } from "@/models/transactions"
@@ -28,7 +29,7 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
   const [user, actor] = await Promise.all([getCurrentUser(), getActor()])
   // realRole keeps Accounts tools (owner column, filters) visible even in User View.
   const isAccounts = actor.realRole === "accounts"
-  const [{ transactions, total }, categories, projects, fields, people] = await Promise.all([
+  const [{ transactions, total }, categories, projects, allFields, people] = await Promise.all([
     getTransactions(user.id, filters, {
       limit: TRANSACTIONS_PER_PAGE,
       offset: ((page ?? 1) - 1) * TRANSACTIONS_PER_PAGE,
@@ -38,6 +39,9 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
     getFields(user.id),
     isAccounts ? listMembers() : Promise.resolve([]),
   ])
+
+  // CC User and Submitted By are Accounts tools, so cardholders never see them as columns or choices.
+  const fields = isAccounts ? allFields : allFields.filter((field) => !OWNER_FIELD_CODES.has(field.code))
 
   // Reset page if user clicks a filter and no transactions are found
   if (page && page > 1 && transactions.length === 0) {
@@ -55,7 +59,7 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
         <div className="flex gap-2">
           {isAccounts && (
             <ExportTransactionsDialog
-              fields={fields}
+              fields={fields.filter((field) => !OWNER_FIELD_CODES.has(field.code))}
               categories={categories}
               projects={projects}
               people={people}
@@ -86,7 +90,7 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
         <TransactionList
           transactions={transactions}
           fields={fields}
-          showSubmitter={isAccounts}
+          showOwners={isAccounts}
           showStatus={isAccounts}
         />
 

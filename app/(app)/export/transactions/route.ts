@@ -7,6 +7,7 @@ import {
   getTransactionExportRelativeFolder,
 } from "@/lib/files"
 import { EXPORT_AND_IMPORT_FIELD_MAP, ExportFields, ExportFilters } from "@/models/export_and_import"
+import { OWNER_FIELD_CODES } from "@/models/defaults-data"
 import { getFields } from "@/models/fields"
 import { readStoredFile } from "@/lib/file-bytes"
 import { getFilesByTransactionId } from "@/models/files"
@@ -38,16 +39,19 @@ export async function GET(request: Request) {
   const existingFields = await getFields(user.id)
 
   try {
-    const fieldKeys = fields.filter((field) => existingFields.some((f) => f.code === field))
+    // The owner columns are always exported last, so they are never picked as ordinary fields.
+    const fieldKeys = fields.filter(
+      (field) => !OWNER_FIELD_CODES.has(field) && existingFields.some((f) => f.code === field)
+    )
     const includeFilePaths = includeAttachments && fieldKeys.includes("files")
-    const exportKeys = [...fieldKeys, "submittedBy"]
+    const exportKeys = [...fieldKeys, "ccUser", "submittedBy"]
 
     // Create a transform stream for CSV generation
     const csvStream = format({ headers: exportKeys, writeBOM: true, writeHeaders: false })
 
     // Custom CSV headers
     const headers = fieldKeys.map((field) => existingFields.find((f) => f.code === field)?.name ?? "UNKNOWN")
-    headers.push("Submitted by")
+    headers.push("CC User", "Submitted by")
     csvStream.write(headers)
 
     // Process transactions in chunks to avoid memory issues
@@ -62,6 +66,7 @@ export async function GET(request: Request) {
         const transactionFiles = includeFilePaths ? await getFilesByTransactionId(transaction.id, user.id) : []
 
         for (const field of existingFields) {
+          if (OWNER_FIELD_CODES.has(field.code)) continue
           if (field.code === "files") {
             if (includeFilePaths) {
               const paths: string[] = []
@@ -94,6 +99,7 @@ export async function GET(request: Request) {
             row[field.code] = value
           }
         }
+        row.ccUser = submitterNames.get(transaction.ccUserId || "") || ""
         row.submittedBy = submitterNames.get(transaction.submittedById || "") || ""
         csvStream.write(row)
       }

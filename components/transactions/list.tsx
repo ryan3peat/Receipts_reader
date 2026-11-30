@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { netAmountAfterGstCents } from "@/lib/sap"
+import { OWNER_FIELD_CODES } from "@/models/defaults-data"
 import { calcNetTotalPerCurrency, calcTotalPerCurrency, isTransactionIncomplete } from "@/lib/stats"
 import { cn, formatCurrency } from "@/lib/utils"
 import { Category, Field, Project, Transaction } from "@/prisma/client"
@@ -15,7 +16,16 @@ import { ArrowDownIcon, ArrowUpIcon, File } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useMemo, useState } from "react"
 
-type TransactionWithRelations = Transaction & { project?: Project; category?: Category }
+type PersonRef = { name: string; email: string } | null
+
+type TransactionWithRelations = Transaction & {
+  project?: Project
+  category?: Category
+  submittedBy?: PersonRef
+  ccUser?: PersonRef
+}
+
+const personName = (person: PersonRef | undefined) => person?.name || person?.email || ""
 
 type FieldRenderer = {
   name: string
@@ -202,6 +212,20 @@ export const standardFieldRenderers: Record<string, FieldRenderer> = {
       )
     },
   },
+  ccUser: {
+    name: "CC User",
+    code: "ccUser",
+    classes: "whitespace-nowrap",
+    sortable: false,
+    formatValue: (transaction: TransactionWithRelations) => personName(transaction.ccUser),
+  },
+  submittedBy: {
+    name: "Submitted By",
+    code: "submittedBy",
+    classes: "whitespace-nowrap",
+    sortable: false,
+    formatValue: (transaction: TransactionWithRelations) => personName(transaction.submittedBy),
+  },
 }
 
 const getFieldRenderer = (field: Field): FieldRenderer => {
@@ -220,12 +244,13 @@ const getFieldRenderer = (field: Field): FieldRenderer => {
 export function TransactionList({
   transactions,
   fields = [],
-  showSubmitter = false,
+  showOwners = false,
   showStatus = false,
 }: {
-  transactions: Array<Transaction & { submittedBy?: { name: string; email: string } | null }>
+  transactions: TransactionWithRelations[]
   fields?: Field[]
-  showSubmitter?: boolean
+  /** Accounts only: allows the CC User and Submitted By columns. */
+  showOwners?: boolean
   showStatus?: boolean
 }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -246,12 +271,12 @@ export function TransactionList({
   const visibleFields = useMemo(
     (): FieldWithRenderer[] =>
       fields
-        .filter((field) => field.isVisibleInList)
+        .filter((field) => field.isVisibleInList && (showOwners || !OWNER_FIELD_CODES.has(field.code)))
         .map((field) => ({
           ...field,
           renderer: getFieldRenderer(field),
         })),
-    [fields]
+    [fields, showOwners]
   )
 
   const toggleAllRows = () => {
@@ -339,7 +364,6 @@ export function TransactionList({
             <TableHead className="min-w-[30px] select-none">
               <Checkbox checked={selectedIds.length === transactions.length} onCheckedChange={toggleAllRows} />
             </TableHead>
-            {showSubmitter && <TableHead>Submitted by</TableHead>}
             {showStatus && <TableHead>Status</TableHead>}
             {visibleFields.map((field) => (
               <TableHead
@@ -377,9 +401,6 @@ export function TransactionList({
                   }}
                 />
               </TableCell>
-              {showSubmitter && (
-                <TableCell>{transaction.submittedBy?.name || transaction.submittedBy?.email || ""}</TableCell>
-              )}
               {showStatus && (
                 <TableCell>
                   <StatusBadge status={transaction.status} />
@@ -396,7 +417,6 @@ export function TransactionList({
         <TableFooter>
           <TableRow>
             <TableCell></TableCell>
-            {showSubmitter && <TableCell></TableCell>}
             {showStatus && <TableCell></TableCell>}
             {visibleFields.map((field) => (
               <TableCell key={field.code} className={field.renderer.classes}>

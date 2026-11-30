@@ -7,7 +7,7 @@ import {
   type TransactionStatus,
 } from "@/lib/transaction-status"
 import { scopeTransactionWhere } from "@/lib/visibility"
-import { Field, Prisma, Transaction } from "@/prisma/client"
+import { Field, Prisma, Transaction, User } from "@/prisma/client"
 import { cache } from "react"
 import { getFields } from "./fields"
 import { deleteFile } from "./files"
@@ -142,6 +142,7 @@ export const getTransactions = cache(
         id: true,
         userId: true,
         submittedById: true,
+        ccUserId: true,
         name: true,
         description: true,
         merchant: true,
@@ -164,6 +165,7 @@ export const getTransactions = cache(
         category: { select: { code: true, name: true, color: true } },
         project: { select: { code: true, name: true, color: true } },
         submittedBy: { select: { id: true, name: true, email: true } },
+        ccUser: { select: { id: true, name: true, email: true } },
       } satisfies Prisma.TransactionSelect
 
       const [total, transactions] = await Promise.all([
@@ -186,6 +188,7 @@ export const getTransactions = cache(
         category: true,
         project: true,
         submittedBy: { select: { id: true, name: true, email: true } },
+        ccUser: { select: { id: true, name: true, email: true } },
       },
       orderBy,
     })
@@ -202,6 +205,7 @@ export const getTransactionById = cache(async (id: string, userId: string): Prom
       category: true,
       project: true,
       submittedBy: true,
+      ccUser: true,
     },
   })
 })
@@ -252,10 +256,18 @@ async function withOwnedRelations(userId: string, standard: TransactionData) {
   return standard
 }
 
+/** A cardholder's own submission is on their own card. Accounts entries stay empty until Accounts picks the CC user. */
+async function defaultCcUserId(submittedById: string, actorUser: User): Promise<string | null> {
+  const { roleOf } = await import("@/lib/access")
+  const submitter =
+    submittedById === actorUser.id ? actorUser : await prisma.user.findUnique({ where: { id: submittedById } })
+  return submitter && roleOf(submitter) === "cardholder" ? submitter.id : null
+}
+
 export const createTransaction = async (
   userId: string,
   data: TransactionData,
-  options?: { submittedById?: string | null; status?: TransactionStatus }
+  options?: { submittedById?: string | null; ccUserId?: string | null; status?: TransactionStatus }
 ): Promise<Transaction> => {
   const { standard, extra } = await splitTransactionDataExtraFields(data, userId)
   await withOwnedRelations(userId, standard)
@@ -263,6 +275,8 @@ export const createTransaction = async (
   const actor = await getActor()
   // Prefer the uploader when Accounts reviews someone else's receipt; otherwise the person saving it.
   const submittedById = options?.submittedById || actor.user.id
+  const ccUserId =
+    options?.ccUserId !== undefined ? options.ccUserId : await defaultCcUserId(submittedById, actor.user)
   const plain = withoutGlColumns(standard)
 
   const newTransaction = await prisma.transaction.create({
@@ -272,6 +286,7 @@ export const createTransaction = async (
       items: data.items as Prisma.InputJsonValue,
       userId,
       submittedById,
+      ccUserId,
       status: options?.status ?? "submitted",
       ...glColumns(data),
     },
@@ -280,7 +295,12 @@ export const createTransaction = async (
   return newTransaction
 }
 
-export const updateTransaction = async (id: string, userId: string, data: TransactionData): Promise<Transaction> => {
+export const updateTransaction = async (
+  id: string,
+  userId: string,
+  data: TransactionData,
+  options?: { ccUserId?: string | null }
+): Promise<Transaction> => {
   const existing = await getTransactionById(id, userId)
   if (!existing) {
     throw new Error("Transaction not found")
@@ -295,6 +315,8 @@ export const updateTransaction = async (id: string, userId: string, data: Transa
       extra: extra,
       items: data.items ? (data.items as Prisma.InputJsonValue) : [],
       ...glColumns(data),
+      // Left alone unless the caller (Accounts) sent a choice, so a cardholder's save never clears it.
+      ...(options?.ccUserId !== undefined ? { ccUserId: options.ccUserId } : {}),
     },
   })
 }

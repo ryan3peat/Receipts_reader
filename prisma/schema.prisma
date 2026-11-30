@@ -22,6 +22,7 @@ model User {
   currencies          Currency[]
   transactions          Transaction[] @relation("TransactionOwner")
   submittedTransactions Transaction[] @relation("TransactionSubmitter")
+  ccTransactions        Transaction[] @relation("TransactionCcUser")
   files                 File[]        @relation("FileOwner")
   submittedFiles        File[]        @relation("FileSubmitter")
   role                  String        @default("accounts")
@@ -196,6 +197,8 @@ model Transaction {
   user                  User      @relation("TransactionOwner", fields: [userId], references: [id], onDelete: Cascade)
   submittedById         String?   @map("submitted_by_id") @db.Uuid
   submittedBy           User?     @relation("TransactionSubmitter", fields: [submittedById], references: [id], onDelete: SetNull)
+  ccUserId              String?   @map("cc_user_id") @db.Uuid
+  ccUser                User?     @relation("TransactionCcUser", fields: [ccUserId], references: [id], onDelete: SetNull)
   name                  String?
   description           String?
   merchant              String?
@@ -223,6 +226,7 @@ model Transaction {
 
   @@index([userId])
   @@index([submittedById])
+  @@index([ccUserId])
   @@index([projectCode])
   @@index([categoryCode])
   @@index([issuedAt])

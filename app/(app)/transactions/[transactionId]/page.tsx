@@ -2,7 +2,7 @@ import { FormTextarea } from "@/components/forms/simple"
 import TransactionEditForm from "@/components/transactions/edit"
 import TransactionFiles from "@/components/transactions/transaction-files"
 import { Card } from "@/components/ui/card"
-import { getActor } from "@/lib/access"
+import { getActor, listMembers } from "@/lib/access"
 import { getCurrentUser } from "@/lib/auth"
 import { glFormChoices } from "@/lib/gl-options"
 import { incompleteTransactionFields } from "@/lib/stats"
@@ -58,6 +58,7 @@ export default async function TransactionPage({ params }: { params: Promise<{ tr
             settings={settings}
             fields={fields}
             projects={projects}
+            ccPeople={actor.effectiveRole === "accounts" ? await listMembers() : undefined}
           />
 
           {transaction.text && (

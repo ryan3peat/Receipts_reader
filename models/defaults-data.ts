@@ -83,8 +83,13 @@ export const DEFAULT_CURRENCIES = [
   { code: "JPY", name: "Yen" },
 ]
 
-/** Calculated from the total and GST. Stored only as a column choice, never as receipt data. */
-export const COMPUTED_FIELD_CODES = new Set(["netAmountAfterGst"])
+/** Owner columns, read from the transaction's own relations. Accounts only. */
+export const OWNER_FIELD_CODES = new Set(["ccUser", "submittedBy"])
+
+/**
+ * Calculated from other data, or read from a relation. Stored only as a column choice, never as receipt data.
+ */
+export const COMPUTED_FIELD_CODES = new Set(["netAmountAfterGst", ...OWNER_FIELD_CODES])
 
 export const DEFAULT_FIELDS = [
   {
@@ -264,6 +269,27 @@ export const DEFAULT_FIELDS = [
     type: "string",
     llm_prompt: "extract all recognised text from the invoice",
     isVisibleInList: false,
+    isVisibleInAnalysis: false,
+    isRequired: false,
+    isExtra: false,
+  },
+  // Last, so they sit at the end of the columns. CC User comes first so the two stay together.
+  {
+    code: "ccUser",
+    name: "CC User",
+    type: "string",
+    llm_prompt: "",
+    isVisibleInList: true,
+    isVisibleInAnalysis: false,
+    isRequired: false,
+    isExtra: false,
+  },
+  {
+    code: "submittedBy",
+    name: "Submitted By",
+    type: "string",
+    llm_prompt: "",
+    isVisibleInList: true,
     isVisibleInAnalysis: false,
     isRequired: false,
     isExtra: false,

@@ -23,7 +23,7 @@ export type Actor = {
   isMaster: boolean
 }
 
-function roleOf(user: User): AppRole {
+export function roleOf(user: User): AppRole {
   // The Master Admin can never be locked out by a role stored in the database.
   if (isMasterAdminEmail(user.email)) return "accounts"
   // "sales" is the old name for this role and is still accepted so a person is not locked out during the rename.

@@ -13,6 +13,7 @@ import { FormSelectType } from "@/components/forms/select-type"
 import { NetAmountAfterGst } from "@/components/forms/net-amount-after-gst"
 import { FormInput, FormTextarea } from "@/components/forms/simple"
 import { Button } from "@/components/ui/button"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { isFieldShownInForm } from "@/lib/field-validation"
 import type { DepartmentSplit } from "@/lib/gl-resolve"
 import type { GlOption, GlPicker } from "@/lib/gl-options"
@@ -22,6 +23,8 @@ import { Loader2, Save, Trash2 } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { startTransition, useActionState, useEffect, useMemo, useState } from "react"
 
+const NO_CC_USER = "none"
+
 export default function TransactionEditForm({
   transaction,
   categories,
@@ -30,6 +33,7 @@ export default function TransactionEditForm({
   currencies,
   fields,
   settings,
+  ccPeople,
 }: {
   transaction: Transaction
   categories: GlOption[]
@@ -38,7 +42,10 @@ export default function TransactionEditForm({
   currencies: Currency[]
   fields: Field[]
   settings: Record<string, string>
+  /** Passed for Accounts only. Every member, so the CC user can be chosen. */
+  ccPeople?: { id: string; name: string; email: string }[]
 }) {
+  const [ccUserId, setCcUserId] = useState(transaction.ccUserId || "")
   const router = useRouter()
   const [deleteState, deleteAction, isDeleting] = useActionState(deleteTransactionAction, null)
   const [saveState, saveAction, isSaving] = useActionState(saveTransactionAction, null)
@@ -262,6 +269,26 @@ export default function TransactionEditForm({
           <input type="hidden" name="projectCode" value={formData.projectCode || ""} />
         )}
       </div>
+
+      {ccPeople && (
+        <div className="flex flex-col gap-1">
+          <label className="text-sm font-medium">CC User</label>
+          <input type="hidden" name="ccUserId" value={ccUserId} />
+          <Select value={ccUserId || NO_CC_USER} onValueChange={(value) => setCcUserId(value === NO_CC_USER ? "" : value)}>
+            <SelectTrigger className="w-64">
+              <SelectValue placeholder="Not assigned" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_CC_USER}>Not assigned</SelectItem>
+              {ccPeople.map((person) => (
+                <SelectItem key={person.id} value={person.id}>
+                  {person.name || person.email}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
 
       {isFieldShownInForm(fieldMap.note) ? (
         <FormTextarea
