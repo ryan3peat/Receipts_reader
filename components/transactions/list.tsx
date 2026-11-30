@@ -12,9 +12,11 @@ import { OWNER_FIELD_CODES } from "@/models/defaults-data"
 import { calcNetTotalPerCurrency, calcTotalPerCurrency, isTransactionIncomplete } from "@/lib/stats"
 import { cn, formatCurrency } from "@/lib/utils"
 import { Category, Field, Project, Transaction } from "@/prisma/client"
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core"
+import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable"
 import { ArrowDownIcon, ArrowUpIcon, File } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 type PersonRef = { name: string; email: string } | null
 
@@ -241,17 +243,54 @@ const getFieldRenderer = (field: Field): FieldRenderer => {
   }
 }
 
+/** A header the user can drag sideways to move its column. A plain click still sorts. */
+function SortableHead({
+  id,
+  className,
+  title,
+  onClick,
+  children,
+}: {
+  id: string
+  className?: string
+  title?: string
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
+  return (
+    <TableHead
+      ref={setNodeRef}
+      {...listeners}
+      title={title}
+      style={{
+        transform: transform ? `translate3d(${Math.round(transform.x)}px, 0, 0)` : undefined,
+        transition,
+        position: isDragging ? "relative" : undefined,
+        zIndex: isDragging ? 10 : undefined,
+      }}
+      className={cn(className, "cursor-grab select-none active:cursor-grabbing", isDragging && "bg-accent shadow-md")}
+      onClick={onClick}
+    >
+      {children}
+    </TableHead>
+  )
+}
+
 export function TransactionList({
   transactions,
   fields = [],
   showOwners = false,
   showStatus = false,
+  layoutKey = "default",
 }: {
   transactions: TransactionWithRelations[]
   fields?: Field[]
   /** Accounts only: allows the CC User and Submitted By columns. */
   showOwners?: boolean
   showStatus?: boolean
+  /** Whose column order this is. Each person keeps their own order in this browser. */
+  layoutKey?: string
 }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const router = useRouter()
@@ -278,6 +317,49 @@ export function TransactionList({
         })),
     [fields, showOwners]
   )
+
+  // The saved order only decides where columns sit. Which columns show is still the Show Columns menu.
+  const storageKey = `transactions-column-order:${layoutKey}`
+  const [columnOrder, setColumnOrder] = useState<string[]>([])
+  const justDragged = useRef(false)
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]")
+      setColumnOrder(Array.isArray(saved) ? saved.filter((code): code is string => typeof code === "string") : [])
+    } catch {
+      setColumnOrder([])
+    }
+  }, [storageKey])
+
+  const orderedFields = useMemo((): FieldWithRenderer[] => {
+    const byCode = new Map(visibleFields.map((field) => [field.code, field]))
+    const placed = columnOrder.flatMap((code) => {
+      const field = byCode.get(code)
+      byCode.delete(code)
+      return field ? [field] : []
+    })
+    // Columns without a saved place, such as newly shown ones, go after the placed ones in their usual order.
+    return [...placed, ...visibleFields.filter((field) => byCode.has(field.code))]
+  }, [visibleFields, columnOrder])
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    // The release can also register as a click on a header, which must not change the sorting.
+    setTimeout(() => {
+      justDragged.current = false
+    }, 0)
+    const { active, over } = event
+    if (!over || active.id === over.id) return
+    const codes = orderedFields.map((field) => field.code)
+    const next = arrayMove(codes, codes.indexOf(String(active.id)), codes.indexOf(String(over.id)))
+    setColumnOrder(next)
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(next))
+    } catch {
+      // Private browsing can block storage. The new order still applies until the page reloads.
+    }
+  }
 
   const toggleAllRows = () => {
     if (selectedIds.length === transactions.length) {
@@ -326,11 +408,7 @@ export function TransactionList({
 
   useEffect(() => {
     const nextOrdering =
-      sorting.field && sorting.direction
-        ? sorting.direction === "desc"
-          ? `-${sorting.field}`
-          : sorting.field
-        : null
+      sorting.field && sorting.direction ? (sorting.direction === "desc" ? `-${sorting.field}` : sorting.field) : null
     const currentOrdering = searchParams.get("ordering") || null
 
     if (nextOrdering === currentOrdering) return
@@ -358,74 +436,95 @@ export function TransactionList({
 
   return (
     <TransactionsPendingSurface className="rounded-md border">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="min-w-[30px] select-none">
-              <Checkbox checked={selectedIds.length === transactions.length} onCheckedChange={toggleAllRows} />
-            </TableHead>
-            {showStatus && <TableHead>Status</TableHead>}
-            {visibleFields.map((field) => (
-              <TableHead
-                key={field.code}
-                className={cn(
-                  field.renderer.classes,
-                  field.renderer.sortable && "hover:cursor-pointer hover:bg-accent select-none"
-                )}
-                onClick={() => field.renderer.sortable && handleSort(field.code)}
-              >
-                {field.name || field.renderer.name}
-                {field.renderer.sortable && getSortIcon(field.code)}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragStart={() => {
+          justDragged.current = true
+        }}
+        onDragEnd={handleDragEnd}
+        onDragCancel={() => {
+          setTimeout(() => {
+            justDragged.current = false
+          }, 0)
+        }}
+      >
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="min-w-[30px] select-none">
+                <Checkbox checked={selectedIds.length === transactions.length} onCheckedChange={toggleAllRows} />
               </TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {transactions.map((transaction) => (
-            <TableRow
-              key={transaction.id}
-              className={cn(
-                isTransactionIncomplete(fields, transaction) && "bg-yellow-50",
-                selectedIds.includes(transaction.id) && "bg-muted",
-                "cursor-pointer hover:bg-muted/50"
-              )}
-              onClick={() => handleRowClick(transaction.id)}
-            >
-              <TableCell onClick={(e) => e.stopPropagation()}>
-                <Checkbox
-                  checked={selectedIds.includes(transaction.id)}
-                  onCheckedChange={(checked) => {
-                    if (checked !== "indeterminate") {
-                      toggleOneRow({ stopPropagation: () => {} } as React.MouseEvent, transaction.id)
-                    }
-                  }}
-                />
-              </TableCell>
-              {showStatus && (
-                <TableCell>
-                  <StatusBadge status={transaction.status} />
+              {showStatus && <TableHead>Status</TableHead>}
+              <SortableContext
+                items={orderedFields.map((field) => field.code)}
+                strategy={horizontalListSortingStrategy}
+              >
+                {orderedFields.map((field) => (
+                  <SortableHead
+                    key={field.code}
+                    id={field.code}
+                    title={field.renderer.sortable ? "Click to sort, drag to move" : "Drag to move"}
+                    className={cn(field.renderer.classes, field.renderer.sortable && "hover:bg-accent")}
+                    onClick={() => {
+                      if (justDragged.current) return
+                      if (field.renderer.sortable) handleSort(field.code)
+                    }}
+                  >
+                    {field.name || field.renderer.name}
+                    {field.renderer.sortable && getSortIcon(field.code)}
+                  </SortableHead>
+                ))}
+              </SortableContext>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {transactions.map((transaction) => (
+              <TableRow
+                key={transaction.id}
+                className={cn(
+                  isTransactionIncomplete(fields, transaction) && "bg-yellow-50",
+                  selectedIds.includes(transaction.id) && "bg-muted",
+                  "cursor-pointer hover:bg-muted/50"
+                )}
+                onClick={() => handleRowClick(transaction.id)}
+              >
+                <TableCell onClick={(e) => e.stopPropagation()}>
+                  <Checkbox
+                    checked={selectedIds.includes(transaction.id)}
+                    onCheckedChange={(checked) => {
+                      if (checked !== "indeterminate") {
+                        toggleOneRow({ stopPropagation: () => {} } as React.MouseEvent, transaction.id)
+                      }
+                    }}
+                  />
                 </TableCell>
-              )}
-              {visibleFields.map((field) => (
+                {showStatus && (
+                  <TableCell>
+                    <StatusBadge status={transaction.status} />
+                  </TableCell>
+                )}
+                {orderedFields.map((field) => (
+                  <TableCell key={field.code} className={field.renderer.classes}>
+                    {renderFieldInTable(transaction, field)}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+          <TableFooter>
+            <TableRow>
+              <TableCell></TableCell>
+              {showStatus && <TableCell></TableCell>}
+              {orderedFields.map((field) => (
                 <TableCell key={field.code} className={field.renderer.classes}>
-                  {renderFieldInTable(transaction, field)}
+                  {field.renderer.footerValue ? field.renderer.footerValue(transactions) : ""}
                 </TableCell>
               ))}
             </TableRow>
-          ))}
-        </TableBody>
-        <TableFooter>
-          <TableRow>
-            <TableCell></TableCell>
-            {showStatus && <TableCell></TableCell>}
-            {visibleFields.map((field) => (
-              <TableCell key={field.code} className={field.renderer.classes}>
-                {field.renderer.footerValue ? field.renderer.footerValue(transactions) : ""}
-              </TableCell>
-            ))}
-          </TableRow>
-        </TableFooter>
-      </Table>
+          </TableFooter>
+        </Table>
+      </DndContext>
       {selectedIds.length > 0 && (
         <BulkActionsMenu
           selectedIds={selectedIds}

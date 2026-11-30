@@ -92,6 +92,7 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
           fields={fields}
           showOwners={isAccounts}
           showStatus={isAccounts}
+          layoutKey={actor.user.id}
         />
 
         {total > TRANSACTIONS_PER_PAGE && <Pagination totalItems={total} itemsPerPage={TRANSACTIONS_PER_PAGE} />}
