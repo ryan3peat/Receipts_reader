@@ -101,7 +101,7 @@ export function MembersForm({
           </Button>
         </form>
       ) : (
-        <p className="text-sm text-muted-foreground">Only the Master Admin can add people or change roles.</p>
+        <p className="text-sm text-muted-foreground">Only accounts can add people or change roles.</p>
       )}
     </div>
   )

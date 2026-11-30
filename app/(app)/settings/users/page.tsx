@@ -27,7 +27,7 @@ export default async function UsersSettingsPage() {
         members={members}
         companyUserId={actor.companyUser.id}
         masterAdminEmail={getMasterAdminEmail()}
-        canManage={actor.isMaster}
+        canManage
         selfEnrolDomain={domain}
       />
 

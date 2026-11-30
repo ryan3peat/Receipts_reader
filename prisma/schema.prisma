@@ -346,6 +346,7 @@ model EfiCode {
   departmentId String     @map("department_id") @db.Uuid
   department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
   nrCode       String?    @map("nr_code")
+  ignored      Boolean    @default(false)
   createdAt    DateTime   @default(now()) @map("created_at")
 
   @@unique([userId, code])

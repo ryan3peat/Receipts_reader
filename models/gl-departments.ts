@@ -54,6 +54,7 @@ export async function getGlBoardData(companyId: string) {
         name: true,
         departmentId: true,
         nrCode: true,
+        ignored: true,
         department: { select: { code: true } },
       },
     }),
@@ -73,6 +74,7 @@ export async function getGlBoardData(companyId: string) {
       departmentId: row.departmentId,
       departmentCode: row.department.code,
       nrCode: row.nrCode,
+      ignored: row.ignored,
     })),
     nrCodes,
   }
@@ -306,7 +308,8 @@ export async function linkEfiCode(companyId: string, efiId: string, nrCode: stri
     })
     if (clash) throw new Error(`${clash.code} already covers ${nrCode} for this department`)
   }
-  await prisma.efiCode.update({ where: { id: efiId }, data: { nrCode } })
+  // Linking a code to a GL code means it is needed, so it is no longer ignored.
+  await prisma.efiCode.update({ where: { id: efiId }, data: { nrCode, ignored: nrCode ? false : efi.ignored } })
 }
 
 export async function createEfiCode(
@@ -331,6 +334,53 @@ export async function createEfiCode(
     }
     throw error
   }
+}
+
+export async function updateEfiCode(
+  companyId: string,
+  efiId: string,
+  input: { code: string; name: string; departmentId: string; nrCode: string | null }
+) {
+  const efi = await prisma.efiCode.findFirst({ where: { id: efiId, userId: companyId } })
+  if (!efi) throw new Error("Not found")
+  const department = await prisma.department.findFirst({ where: { id: input.departmentId, userId: companyId } })
+  if (!department) throw new Error("Choose a department")
+  if (input.nrCode) {
+    const clash = await prisma.efiCode.findFirst({
+      where: { userId: companyId, nrCode: input.nrCode, departmentId: input.departmentId, NOT: { id: efiId } },
+    })
+    if (clash) throw new Error(`${clash.code} already covers ${input.nrCode} for this department`)
+  }
+  try {
+    await prisma.efiCode.update({
+      where: { id: efiId },
+      data: {
+        code: input.code,
+        name: input.name,
+        departmentId: input.departmentId,
+        nrCode: input.nrCode,
+        ignored: input.nrCode ? false : efi.ignored,
+      },
+    })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      throw new Error(`EFI code ${input.code} already exists`)
+    }
+    throw error
+  }
+}
+
+export async function deleteEfiCode(companyId: string, efiId: string) {
+  const result = await prisma.efiCode.deleteMany({ where: { id: efiId, userId: companyId } })
+  if (result.count === 0) throw new Error("Not found")
+}
+
+/** Ignoring is only for codes that are not linked to a GL code. Accounts can restore them at any time. */
+export async function setEfiIgnored(companyId: string, efiId: string, ignored: boolean) {
+  const efi = await prisma.efiCode.findFirst({ where: { id: efiId, userId: companyId } })
+  if (!efi) throw new Error("Not found")
+  if (ignored && efi.nrCode) throw new Error("Unlink this code from its GL code before ignoring it")
+  await prisma.efiCode.update({ where: { id: efiId }, data: { ignored } })
 }
 
 // ---------- One-time load from the spreadsheet ----------

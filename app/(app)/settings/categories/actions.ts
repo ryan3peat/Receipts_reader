@@ -7,6 +7,9 @@ import {
   combineFields,
   createEfiCode,
   createNrCode,
+  deleteEfiCode,
+  setEfiIgnored,
+  updateEfiCode,
   linkEfiCode,
   renameField,
   seedFromSheet,
@@ -93,19 +96,45 @@ export async function linkEfiCodeAction(efiId: string, nrCode: string | null) {
   return run((companyId) => linkEfiCode(companyId, efiId, nrCode || null))
 }
 
-export async function createEfiCodeAction(input: {
+type EfiInput = {
   code: string
   name: string
   departmentId: string
   nrCode: string | null
-}) {
+}
+
+function efiError(code: string, name: string) {
+  if (!EFI_CODE.test(code)) return "The EFI code looks like 2210-03"
+  if (!name) return "Enter an account name"
+  return null
+}
+
+export async function createEfiCodeAction(input: EfiInput) {
   const code = input.code.trim()
   const name = cleanName(input.name)
-  if (!EFI_CODE.test(code)) return { success: false as const, error: "The EFI code looks like 2210-03" }
-  if (!name) return { success: false as const, error: "Enter an account name" }
+  const error = efiError(code, name)
+  if (error) return { success: false as const, error }
   return run((companyId) =>
     createEfiCode(companyId, { code, name, departmentId: input.departmentId, nrCode: input.nrCode || null })
   )
+}
+
+export async function updateEfiCodeAction(efiId: string, input: EfiInput) {
+  const code = input.code.trim()
+  const name = cleanName(input.name)
+  const error = efiError(code, name)
+  if (error) return { success: false as const, error }
+  return run((companyId) =>
+    updateEfiCode(companyId, efiId, { code, name, departmentId: input.departmentId, nrCode: input.nrCode || null })
+  )
+}
+
+export async function deleteEfiCodeAction(efiId: string) {
+  return run((companyId) => deleteEfiCode(companyId, efiId))
+}
+
+export async function setEfiIgnoredAction(efiId: string, ignored: boolean) {
+  return run((companyId) => setEfiIgnored(companyId, efiId, ignored))
 }
 
 export async function seedFromSheetAction(): Promise<

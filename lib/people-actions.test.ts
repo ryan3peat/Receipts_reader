@@ -7,19 +7,19 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/config", () => ({ default: { auth: mocks.auth } }))
 vi.mock("@/lib/db", () => ({ prisma: { user: mocks.user } }))
-vi.mock("@/lib/access", () => ({ getActor: vi.fn(), requireMasterAdmin: vi.fn() }))
+vi.mock("@/lib/access", () => ({ getActor: vi.fn(), requireAccounts: vi.fn() }))
 vi.mock("@/models/users", () => ({ getUserByEmail: vi.fn(), getUserById: vi.fn() }))
 vi.mock("@/models/gl-departments", () => ({ setPersonDepartments: vi.fn() }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 
 import { addMemberAction, updateMemberRoleAction } from "@/app/(app)/settings/users/actions"
-import { requireMasterAdmin } from "@/lib/access"
+import { requireAccounts } from "@/lib/access"
 import { getUserByEmail, getUserById } from "@/models/users"
 
-type Gate = Awaited<ReturnType<typeof requireMasterAdmin>>
+type Gate = Awaited<ReturnType<typeof requireAccounts>>
 type Found = Awaited<ReturnType<typeof getUserById>>
 
-const refused = { ok: false, error: "Only the Master Admin can do that" } as Gate
+const refused = { ok: false, error: "Only accounts can do that" } as Gate
 
 function person(fields: Record<string, string>) {
   const form = new FormData()
@@ -30,19 +30,19 @@ function person(fields: Record<string, string>) {
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.auth.masterAdminEmail = "master@ef.test"
-  vi.mocked(requireMasterAdmin).mockResolvedValue({ ok: true, actor: { companyUser: { id: "company" } } } as Gate)
+  vi.mocked(requireAccounts).mockResolvedValue({ ok: true, actor: { companyUser: { id: "company" } } } as Gate)
   vi.mocked(getUserByEmail).mockResolvedValue(null)
   vi.mocked(getUserById).mockResolvedValue({ id: "member", email: "member@ef.test" } as Found)
   mocks.user.count.mockResolvedValue(2)
 })
 
 describe("addMemberAction", () => {
-  it("refuses anyone who is not the Master Admin, before touching the database", async () => {
-    vi.mocked(requireMasterAdmin).mockResolvedValue(refused)
+  it("refuses anyone who is not accounts, before touching the database", async () => {
+    vi.mocked(requireAccounts).mockResolvedValue(refused)
 
     const result = await addMemberAction(null, person({ email: "new@ef.test", name: "New", role: "accounts" }))
 
-    expect(result).toEqual({ success: false, error: "Only the Master Admin can do that" })
+    expect(result).toEqual({ success: false, error: "Only accounts can do that" })
     expect(getUserByEmail).not.toHaveBeenCalled()
     expect(mocks.user.create).not.toHaveBeenCalled()
   })
@@ -79,12 +79,12 @@ describe("addMemberAction", () => {
 })
 
 describe("updateMemberRoleAction", () => {
-  it("refuses anyone who is not the Master Admin, before touching the database", async () => {
-    vi.mocked(requireMasterAdmin).mockResolvedValue(refused)
+  it("refuses anyone who is not accounts, before touching the database", async () => {
+    vi.mocked(requireAccounts).mockResolvedValue(refused)
 
     const result = await updateMemberRoleAction("member", "accounts")
 
-    expect(result).toEqual({ success: false, error: "Only the Master Admin can do that" })
+    expect(result).toEqual({ success: false, error: "Only accounts can do that" })
     expect(getUserById).not.toHaveBeenCalled()
     expect(mocks.user.update).not.toHaveBeenCalled()
   })

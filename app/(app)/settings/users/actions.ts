@@ -1,6 +1,6 @@
 "use server"
 
-import { requireAccounts, requireMasterAdmin } from "@/lib/access"
+import { requireAccounts } from "@/lib/access"
 import { prisma } from "@/lib/db"
 import { isMasterAdminEmail } from "@/lib/master-admin"
 import { setPersonDepartments } from "@/models/gl-departments"
@@ -8,7 +8,7 @@ import { getUserByEmail, getUserById } from "@/models/users"
 import { revalidatePath } from "next/cache"
 
 export async function addMemberAction(_prev: { success: boolean; error?: string } | null, formData: FormData) {
-  const gate = await requireMasterAdmin()
+  const gate = await requireAccounts()
   if (!gate.ok) return { success: false, error: gate.error }
 
   const email = String(formData.get("email") || "")
@@ -39,7 +39,7 @@ export async function addMemberAction(_prev: { success: boolean; error?: string 
 }
 
 export async function updateMemberRoleAction(userId: string, role: "accounts" | "cardholder") {
-  const gate = await requireMasterAdmin()
+  const gate = await requireAccounts()
   if (!gate.ok) return { success: false, error: gate.error }
 
   if (userId === gate.actor.companyUser.id && role !== "accounts") {
