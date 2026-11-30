@@ -16,6 +16,7 @@ import {
 } from "@/app/(app)/settings/categories/actions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   DndContext,
@@ -319,10 +320,27 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
   function cardTags(field: BoardField, departmentId: string | null) {
     if (departmentId === null) {
       const count = field.departmentIds.length
-      return count === 0 ? (
-        <Tag tone="warn">Unassigned</Tag>
-      ) : (
-        <Tag tone="muted">{count} dept{count > 1 ? "s" : ""}</Tag>
+      if (count === 0) return <Tag tone="warn">Unassigned</Tag>
+      const deptNames = data.departments
+        .filter((department) => field.departmentIds.includes(department.id))
+        .map((department) => `${department.code} ${department.name}`.trim())
+      return (
+        <TooltipProvider delayDuration={100}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="cursor-default">
+                <Tag tone="muted">{count} dept{count > 1 ? "s" : ""}</Tag>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="top" className="max-w-xs">
+              <ul className="space-y-0.5">
+                {deptNames.map((name) => (
+                  <li key={name}>{name}</li>
+                ))}
+              </ul>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       )
     }
     return field.members.map((nr) => {
