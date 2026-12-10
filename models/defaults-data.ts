@@ -15,6 +15,7 @@ Projects:
 RULES:
 - categoryCode must be one of the GL codes above. Never invent a code, and do not add a department suffix.
 - GST is Australian. vat is the GST amount in the receipt currency. vat_rate is 10 when GST is charged and 0 when the receipt is GST-free.
+- On Woolworths or IGA supermarket receipts and PDF statements, line items marked with an asterisk (*) have 10% GST (set hasGst: true). On Coles receipts and PDF statements, line items marked with a percent sign (%) next to the item have 10% GST (set hasGst: true). Items without those markers are GST-free (set hasGst: false). Keep the * or % marker in the item name and calculate total vat from the GST-applicable items (each taxable item's price / 11).
 - documentKind must be exactly one of: invoice, receipt, payment_confirmation.
 - If you cannot find a value, leave it blank. Never make up a merchant, date, amount, or GL code.
 - Return only one object`

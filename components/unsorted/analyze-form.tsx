@@ -2,9 +2,12 @@
 
 import { useNotification } from "@/app/(app)/context"
 import { deleteTransactionAction } from "@/app/(app)/transactions/actions"
-import { deleteUnsortedFileAction, saveFileAsTransactionAction } from "@/app/(app)/unsorted/actions"
+import {
+  deleteUnsortedFileAction,
+  saveFileAsTransactionAction,
+  splitMultipleReceiptsAction,
+} from "@/app/(app)/unsorted/actions"
 import { CurrencyConverterTool } from "@/components/agents/currency-converter"
-import { ItemsDetectTool } from "@/components/agents/items-detect"
 import ToolWindow from "@/components/agents/tool-window"
 import { FormError } from "@/components/forms/error"
 import { FormSelectCategory } from "@/components/forms/select-category"
@@ -12,8 +15,16 @@ import { FormSelectCurrency } from "@/components/forms/select-currency"
 import { FormSelectProject } from "@/components/forms/select-project"
 import { DocumentKindTag } from "@/components/transactions/document-kind-tag"
 import { GlDepartmentPicker } from "@/components/transactions/gl-department-picker"
+import { LineItemsEditor } from "@/components/transactions/line-items-editor"
 import { OnBehalfFields, type OnBehalfChoices } from "@/components/unsorted/on-behalf-fields"
 import type { GlPicker } from "@/lib/gl-options"
+import {
+  calculateGstFromLineItems,
+  hasSupermarketGstMarker,
+  normalizeLineItems,
+  type LineItem,
+  type SplitMode,
+} from "@/lib/line-items"
 import { FormSelectType } from "@/components/forms/select-type"
 import { NetAmountAfterGst } from "@/components/forms/net-amount-after-gst"
 import { FormInput, FormTextarea } from "@/components/forms/simple"
@@ -26,18 +37,18 @@ import { isFieldShownInForm } from "@/lib/field-validation"
 import { Category, Currency, Field, File, Project, Transaction } from "@/prisma/client"
 import { receiptsInOutput } from "@/lib/multi-receipt"
 import { format } from "date-fns"
-import { ArrowDownToLine, Brain, Loader2, Trash2 } from "lucide-react"
+import { ArrowDownToLine, Brain, Loader2, Split, Trash2 } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { startTransition, useEffect, useActionState, useMemo, useRef, useState } from "react"
 import { useFormStatus } from "react-dom"
 import { DuplicateModal } from "../transactions/duplicate-modal"
 
-function SaveButton({ isSaving }: { isSaving: boolean }) {
+function SaveButton({ isSaving, disabled = false }: { isSaving: boolean; disabled?: boolean }) {
   const { pending } = useFormStatus()
   const loading = pending || isSaving
 
   return (
-    <Button type="submit" disabled={loading} data-save-button>
+    <Button type="submit" disabled={loading || disabled} data-save-button>
       {loading ? (
         <>
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -79,11 +90,19 @@ export default function AnalyzeForm({
 }) {
   const { showNotification } = useNotification()
   const router = useRouter()
+  const isAccounts = Boolean(accounts)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
-  // Cardholders upload one receipt at a time. If the image seems to hold several, they are asked to split it up.
+  const [isSplittingReceipts, setIsSplittingReceipts] = useState(false)
   const [multipleReceipts, setMultipleReceipts] = useState(() =>
-    accounts ? 0 : receiptsInOutput(file.cachedParseResult).length
+    receiptsInOutput(file.cachedParseResult).length
   )
+  const [splitMode, setSplitMode] = useState<SplitMode>("percent")
+  const [defaultDepartmentCode, setDefaultDepartmentCode] = useState<string>(() => {
+    if (accounts) {
+      return (accounts.defaultCcUserId && accounts.homeByPerson[accounts.defaultCcUserId]) || ""
+    }
+    return (picker?.departments.find((department) => department.isDefault) ?? picker?.departments[0])?.code || ""
+  })
   const [hasAnalyzed, setHasAnalyzed] = useState(
     Object.keys(file.cachedParseResult || {}).length > 0
   )
@@ -135,7 +154,7 @@ export default function AnalyzeForm({
       issuedAt: "",
       note: "",
       text: "",
-      items: [],
+      items: [] as LineItem[],
     }
 
     // Add extra fields
@@ -163,9 +182,67 @@ export default function AnalyzeForm({
     }
     if (!categories.some((category) => category.code === merged.categoryCode)) merged.categoryCode = ""
     if (!projects.some((project) => project.code === merged.projectCode)) merged.projectCode = ""
+    const receiptDefaultGst =
+      Number((merged as Record<string, unknown>).vat) > 0 || Number((merged as Record<string, unknown>).vat_rate) === 10
+    merged.items = normalizeLineItems(merged.items, {
+      categoryCode: String(merged.categoryCode || ""),
+      departmentCode: defaultDepartmentCode,
+      currencyCode: String(merged.currencyCode || settings.default_currency || "AUD"),
+      receiptDefaultGst,
+    })
     return merged
-  }, [file.filename, settings, allExtraFields, file.cachedParseResult, categories, projects])
+  }, [file.filename, settings, allExtraFields, file.cachedParseResult, categories, projects, defaultDepartmentCode])
   const [formData, setFormData] = useState(initialFormState)
+
+  const departments = useMemo(
+    () => accounts?.departments ?? picker?.departments ?? [],
+    [accounts, picker]
+  )
+  const glOptions = useMemo(
+    () =>
+      picker
+        ? picker.fields.map((field) => ({ code: field.key, name: field.name }))
+        : categories.map((category) => ({ code: category.code, name: category.name })),
+    [picker, categories]
+  )
+
+  const handleItemsChange = (nextItems: LineItem[]) => {
+    const prevItems = (formData.items || []) as LineItem[]
+    const gstChanged = nextItems.some((item, idx) => item.hasGst !== prevItems[idx]?.hasGst)
+    setFormData((prev) => {
+      if (!gstChanged) return { ...prev, items: nextItems }
+      const nextVat = calculateGstFromLineItems(nextItems)
+      return {
+        ...prev,
+        items: nextItems,
+        vat: nextVat.toFixed(2),
+        vat_rate: nextItems.some((item) => item.hasGst) ? "10" : "0",
+      }
+    })
+  }
+
+  const handleSplitMultipleReceipts = async () => {
+    setIsSplittingReceipts(true)
+    try {
+      const result = await splitMultipleReceiptsAction(file.id)
+      if (result.success) {
+        showNotification({
+          code: "global.banner",
+          message: `Split into ${result.data} separate transactions.`,
+          type: "success",
+        })
+        router.refresh()
+      } else {
+        showNotification({
+          code: "global.banner",
+          message: result.error || "Failed to split receipts",
+          type: "failed",
+        })
+      }
+    } finally {
+      setIsSplittingReceipts(false)
+    }
+  }
 
   async function saveAsTransaction(formData: FormData) {
     setSaveError("")
@@ -245,18 +322,19 @@ export default function AnalyzeForm({
 
       if (!results.success) {
         setAnalyzeError(results.error ? results.error : "Something went wrong...")
-      } else if (results.data?.splitInto) {
-        // Accounts: this image held several receipts and is now one entry each. Reload the list to show them.
-        showNotification({
-          code: "global.banner",
-          message: `Found ${results.data.splitInto} receipts in one image. Each is now its own entry.`,
-          type: "success",
-        })
-        router.refresh()
-        return
       } else {
         setHasAnalyzed(true)
-        setMultipleReceipts(accounts ? 0 : (results.data?.multipleReceipts ?? 0))
+        const detectedMulti = results.data?.multipleReceipts ?? 0
+        setMultipleReceipts(detectedMulti)
+        if (detectedMulti > 1) {
+          showNotification({
+            code: "global.banner",
+            message: isAccounts
+              ? `Detected ${detectedMulti} receipts in one image. You can split them into separate transactions.`
+              : `This image contains ${detectedMulti} receipts. Please upload each receipt as an individual image.`,
+            type: isAccounts ? "success" : "failed",
+          })
+        }
         const nonEmptyFields = Object.fromEntries(
           Object.entries(results.data?.output || {}).filter(([, value]) => value !== null && value !== undefined && value !== "")
         )
@@ -272,7 +350,28 @@ export default function AnalyzeForm({
         ) {
           delete nonEmptyFields.projectCode
         }
-        setFormData((prev) => ({ ...prev, ...nonEmptyFields }))
+        setFormData((prev) => {
+          const next = { ...prev, ...nonEmptyFields }
+          if (Array.isArray(nonEmptyFields.items) && nonEmptyFields.items.length > 0) {
+            const receiptDefaultGst =
+              Number((next as Record<string, unknown>).vat) > 0 ||
+              Number((next as Record<string, unknown>).vat_rate) === 10
+            const normalized = normalizeLineItems(nonEmptyFields.items, {
+              categoryCode: String(next.categoryCode || ""),
+              departmentCode: defaultDepartmentCode,
+              currencyCode: String(next.currencyCode || settings.default_currency || "AUD"),
+              receiptDefaultGst,
+            })
+            next.items = normalized
+            const hasTaxMarker = normalized.some((item) => hasSupermarketGstMarker(item.name))
+            if (hasTaxMarker) {
+              const calculatedVat = calculateGstFromLineItems(normalized)
+              ;(next as Record<string, unknown>).vat = calculatedVat.toFixed(2)
+              ;(next as Record<string, unknown>).vat_rate = normalized.some((item) => item.hasGst) ? "10" : "0"
+            }
+          }
+          return next
+        })
       }
     } catch (error) {
       console.error("Analysis failed:", error)
@@ -315,10 +414,38 @@ export default function AnalyzeForm({
         </Button>
       )}
 
-      {multipleReceipts > 1 && (
-        <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          This image seems to show {multipleReceipts} receipts. Please upload each receipt as its own image, so each one
-          is claimed separately.
+      {multipleReceipts > 1 && !isAccounts && (
+        <div className="mb-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+          This image appears to contain {multipleReceipts} receipts. Please delete this upload and upload each receipt
+          as its own individual image (you can still select and upload multiple individual images at once).
+        </div>
+      )}
+
+      {multipleReceipts > 1 && isAccounts && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-indigo-300 bg-indigo-50 p-3 text-sm text-indigo-950">
+          <span>
+            This image appears to contain {multipleReceipts} separate receipts. Would you like to split them into
+            separate transactions?
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            onClick={() => void handleSplitMultipleReceipts()}
+            disabled={isSplittingReceipts}
+          >
+            {isSplittingReceipts ? (
+              <>
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                Splitting...
+              </>
+            ) : (
+              <>
+                <Split className="mr-1 h-4 w-4" />
+                Split into {multipleReceipts} separate transactions
+              </>
+            )}
+          </Button>
         </div>
       )}
 
@@ -456,7 +583,8 @@ export default function AnalyzeForm({
                 <GlDepartmentPicker
                   picker={picker}
                   initialCode={formData.categoryCode}
-                  title="Category"
+                  title="GL Code"
+                  hideDepartmentSplit={splitMode === "line_items" && formData.items.length > 0}
                 />
               </div>
             ) : (
@@ -466,7 +594,7 @@ export default function AnalyzeForm({
                 name="categoryCode"
                 value={formData.categoryCode}
                 onValueChange={(value) => setFormData((prev) => ({ ...prev, categoryCode: value }))}
-                placeholder="Select Category"
+                placeholder="Select GL Code"
                 isRequired={fieldMap.categoryCode.isRequired}
               />
             )
@@ -490,7 +618,14 @@ export default function AnalyzeForm({
             ))}
         </div>
 
-        {accounts && <OnBehalfFields key={file.id} {...accounts} />}
+        {accounts && (
+          <OnBehalfFields
+            key={file.id}
+            {...accounts}
+            hideDepartmentSplit={splitMode === "line_items" && formData.items.length > 0}
+            onHomeDepartmentChange={(code) => setDefaultDepartmentCode(code || "")}
+          />
+        )}
 
         {isFieldShownInForm(fieldMap.note) ? (
           <FormInput
@@ -511,7 +646,7 @@ export default function AnalyzeForm({
               type="text"
               title={field.name}
               name={field.code}
-              value={formData[field.code as keyof typeof formData]}
+              value={String(formData[field.code as keyof typeof formData] ?? "")}
               onChange={(e) => setFormData((prev) => ({ ...prev, [field.code]: e.target.value }))}
               isRequired={field.isRequired}
             />
@@ -526,13 +661,30 @@ export default function AnalyzeForm({
         )}
 
         {formData.items && formData.items.length > 0 && (
-          <ToolWindow title="Detected items">
-            <ItemsDetectTool file={file} data={formData} />
+          <ToolWindow title="Line items">
+            <LineItemsEditor
+              items={formData.items as LineItem[]}
+              currencyCode={formData.currencyCode || settings.default_currency || "AUD"}
+              glOptions={glOptions}
+              departments={departments}
+              defaultDepartmentCode={defaultDepartmentCode}
+              defaultCategoryCode={formData.categoryCode}
+              canEditGst={isAccounts}
+              splitMode={splitMode}
+              onSplitModeChange={setSplitMode}
+              onChange={handleItemsChange}
+            />
           </ToolWindow>
         )}
 
         <div className="hidden">
           <input type="text" name="items" value={JSON.stringify(formData.items)} readOnly />
+          <input
+            type="text"
+            name="splitMode"
+            value={formData.items && formData.items.length > 0 ? splitMode : "percent"}
+            readOnly
+          />
           <FormTextarea
             title={fieldMap.text.name}
             name="text"
@@ -562,7 +714,7 @@ export default function AnalyzeForm({
             )}
           </Button>
 
-          <SaveButton isSaving={isSaving} />
+          <SaveButton isSaving={isSaving} disabled={!isAccounts && multipleReceipts > 1} />
         </div>
 
         <div>

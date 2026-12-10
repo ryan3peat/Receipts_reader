@@ -6,7 +6,9 @@ import { ActionState } from "@/lib/actions"
 import { glPatchFromForm } from "@/lib/gl-submission"
 import { getCurrentUser } from "@/lib/auth"
 import { missingRequiredFormFieldNames } from "@/lib/field-validation"
+import { receiptsInOutput } from "@/lib/multi-receipt"
 import { getFields } from "@/models/fields"
+import { splitFileIntoReceipts } from "@/models/receipt-split"
 import {
   getDirectorySize,
   getTransactionFileUploadPath,
@@ -52,6 +54,14 @@ export async function saveFileAsTransactionAction(
     const file = await getFileById(fileId, user.id)
     if (!file) throw new Error("File not found")
 
+    const actor = await getActor()
+    if (actor.effectiveRole !== "accounts" && receiptsInOutput(file.cachedParseResult).length > 1) {
+      return {
+        success: false,
+        error: "This image contains multiple receipts. Please upload each receipt as an individual image.",
+      }
+    }
+
     const gl = await glPatchFromForm(formData, "create")
     if (!gl.ok) return { success: false, error: gl.error }
 
@@ -76,7 +86,6 @@ export async function saveFileAsTransactionAction(
     }
 
     // Only Accounts say whose expense this is. Without a choice, a cardholder's own upload stays on their card.
-    const actor = await getActor()
     const ccChoice = formData.get("ccUserId")
     let ccUserId: string | null | undefined
     if (actor.effectiveRole === "accounts" && typeof ccChoice === "string") {
@@ -143,6 +152,30 @@ export async function deleteUnsortedFileAction(
   } catch (error) {
     console.error("Failed to delete file:", error)
     return { success: false, error: "Failed to delete file" }
+  }
+}
+
+export async function splitMultipleReceiptsAction(fileId: string): Promise<ActionState<number>> {
+  try {
+    const actor = await getActor()
+    if (actor.effectiveRole !== "accounts") {
+      return { success: false, error: "Only Accounts can split multi-receipt images" }
+    }
+    const user = await getCurrentUser()
+    const file = await getFileById(fileId, user.id)
+    if (!file) return { success: false, error: "File not found" }
+
+    const receipts = receiptsInOutput(file.cachedParseResult)
+    if (receipts.length < 2) {
+      return { success: false, error: "No multiple receipts detected in this file" }
+    }
+
+    const count = await splitFileIntoReceipts(user, file, receipts)
+    revalidatePath("/unsorted")
+    return { success: true, data: count }
+  } catch (error) {
+    console.error("Failed to split multiple receipts:", error)
+    return { success: false, error: `Failed to split receipts: ${error}` }
   }
 }
 

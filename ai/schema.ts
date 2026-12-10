@@ -17,6 +17,20 @@ export const fieldsToJsonSchema = (fields: Field[]) => {
     additionalProperties: false,
   }
 
+  const itemSchema = {
+    type: "object",
+    properties: {
+      ...schemaProperties,
+      hasGst: {
+        type: "boolean",
+        description:
+          "True if Australian 10% GST applies to this line item, false if GST-free. On Woolworths or IGA receipts/statements, items with an asterisk (*) have GST (true). On Coles receipts/statements, items with a percent sign (%) next to the item have GST (true). Items without those markers are GST-free (false).",
+      },
+    },
+    required: [...Object.keys(schemaProperties), "hasGst"],
+    additionalProperties: false,
+  }
+
   const schema = {
     type: "object",
     properties: {
@@ -24,8 +38,8 @@ export const fieldsToJsonSchema = (fields: Field[]) => {
       items: {
         type: "array",
         description:
-          "Separate items, products or transactions in the file which have own name and price or sum. Find all items!",
-        items: entrySchema,
+          "Separate items, products or transactions in the file which have own name and price or sum. Find all items! Keep leading * or % tax markers on Woolworths/IGA/Coles item names.",
+        items: itemSchema,
       },
       receipts: {
         type: "array",

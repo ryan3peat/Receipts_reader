@@ -408,5 +408,9 @@ const splitTransactionDataExtraFields = async (
     }
   })
 
+  if (data.splitMode === "line_items" || data.splitMode === "percent") {
+    extra.splitMode = data.splitMode
+  }
+
   return { standard, extra: extra as Prisma.InputJsonValue }
 }

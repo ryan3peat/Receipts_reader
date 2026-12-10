@@ -13,8 +13,10 @@ type Props = {
   /** GL field key the receipt already has, or the NR code to match against a field. */
   initialCode: string | null | undefined
   initialSplits?: DepartmentSplit[] | null
-  /** Label above the category list. Defaults to Category for cardholders. */
+  /** Label above the category list. Defaults to GL Code. */
   title?: string
+  /** Hide whole-bill percentage split UI when splitting by line item. */
+  hideDepartmentSplit?: boolean
 }
 
 type ChargeToProps = {
@@ -22,6 +24,7 @@ type ChargeToProps = {
   /** The department that is charged when nothing is changed. It gets a small tag. */
   homeCode: string | undefined
   homeLabel?: string
+  label?: string
   checked: string[]
   percents: Record<string, number>
   /** Lets the last department be removed. An empty list means the receipt is not split. */
@@ -36,6 +39,7 @@ export function ChargeTo({
   departments,
   homeCode,
   homeLabel = "yours",
+  label = "Split whole bill by department",
   checked,
   percents,
   allowEmpty = false,
@@ -62,7 +66,7 @@ export function ChargeTo({
 
   return (
     <div className="space-y-2">
-      <p className="text-sm font-medium">Charge to</p>
+      <p className="text-sm font-medium">{label}</p>
       <div className="flex flex-wrap items-center gap-2">
         {checked.map((departmentCode) => {
           const isHome = homeCode === departmentCode
@@ -147,7 +151,13 @@ export function ChargeTo({
 // Default charge is the cardholder's own department, shown as a tag.
 // "Add others" lets them split the receipt across more departments.
 // The category list only offers names shown to every ticked department.
-export function GlDepartmentPicker({ picker, initialCode, initialSplits, title = "Category" }: Props) {
+export function GlDepartmentPicker({
+  picker,
+  initialCode,
+  initialSplits,
+  title = "GL Code",
+  hideDepartmentSplit = false,
+}: Props) {
   const knownCodes = new Set(picker.departments.map((department) => department.code))
   const home = picker.departments.find((department) => department.isDefault) ?? picker.departments[0]
 
@@ -202,14 +212,16 @@ export function GlDepartmentPicker({ picker, initialCode, initialSplits, title =
         )}
       </div>
 
-      <ChargeTo
-        departments={picker.departments}
-        homeCode={home?.code}
-        checked={checked}
-        percents={percents}
-        onDepartments={setDepartments}
-        onPercents={setPercents}
-      />
+      {!hideDepartmentSplit && (
+        <ChargeTo
+          departments={picker.departments}
+          homeCode={home?.code}
+          checked={checked}
+          percents={percents}
+          onDepartments={setDepartments}
+          onPercents={setPercents}
+        />
+      )}
 
       <input type="hidden" name="categoryCode" value={effectiveCode} />
       <input type="hidden" name="departmentSplits" value={JSON.stringify(splits)} />

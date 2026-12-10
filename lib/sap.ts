@@ -1,4 +1,5 @@
 import { departmentShares, efiKey, type DepartmentSplit, type EfiLookup } from "./gl-resolve"
+import type { SapLineItem, SplitMode } from "./line-items"
 
 export type { DepartmentSplit } from "./gl-resolve"
 
@@ -6,6 +7,7 @@ export type LineKind = "purchase" | "payment" | "fee" | "refund"
 
 export type GstLine = {
   gstCode: "P1" | "P2"
+  gstAmountCents: number
   amountCents: number
   note?: string
 }
@@ -27,6 +29,9 @@ export type SapReceipt = {
   projectCode: string | null
   /** Departments the receipt is charged to. Empty means the cardholder's default department. */
   departments?: DepartmentSplit[] | null
+  /** Line items on the receipt (used when splitMode is "line_items"). */
+  items?: SapLineItem[] | null
+  splitMode?: SplitMode
 }
 
 export type StatementPurchase = {
@@ -45,6 +50,7 @@ export type SapRow = {
   glName: string
   project: string
   gstCode: "" | "P1" | "P2"
+  gstAmountCents: number
   amountCents: number
   dimension: string
   note: string
@@ -85,29 +91,30 @@ export function resolveVatCents(totalCents: number | null, extra: unknown): numb
 
 export function gstLines(totalCents: number | null, vatCents: number): GstLine[] {
   const total = totalCents ?? 0
-  if (total <= 0) return [{ gstCode: "P2", amountCents: Math.max(0, total) }]
-  if (vatCents <= 0) return [{ gstCode: "P2", amountCents: total }]
+  if (total <= 0) return [{ gstCode: "P2", gstAmountCents: 0, amountCents: Math.max(0, total) }]
+  if (vatCents <= 0) return [{ gstCode: "P2", gstAmountCents: 0, amountCents: total }]
 
   const expected = Math.round(total / 11)
   const tolerance = Math.max(5, Math.round(total * 0.002))
   if (Math.abs(vatCents - expected) <= tolerance) {
-    return [{ gstCode: "P1", amountCents: total - vatCents }]
+    return [{ gstCode: "P1", gstAmountCents: vatCents, amountCents: total - vatCents }]
   }
 
   const taxableEx = Math.round(vatCents * 10)
   const gstFree = total - vatCents - taxableEx
   if (gstFree > 1 && taxableEx > 0) {
     return [
-      { gstCode: "P1", amountCents: taxableEx },
+      { gstCode: "P1", gstAmountCents: vatCents, amountCents: taxableEx },
       {
         gstCode: "P2",
+        gstAmountCents: 0,
         amountCents: gstFree,
         note: "Split because the receipt includes a GST-free component",
       },
     ]
   }
 
-  return [{ gstCode: "P1", amountCents: Math.max(0, total - vatCents) }]
+  return [{ gstCode: "P1", gstAmountCents: vatCents, amountCents: Math.max(0, total - vatCents) }]
 }
 
 /** Entertainment GLs that use the ATO 50-50 FBT method on SAP export. */
@@ -134,6 +141,7 @@ export function entertainmentFbtSplits(totalCents: number | null, vatCents: numb
     {
       glCode: "2210",
       gstCode: "P2",
+      gstAmountCents: 0,
       amountCents: nonDeductibleGross,
       note: "FBT 50-50: non-deductible half (no GST claim)",
     },
@@ -145,6 +153,7 @@ export function entertainmentFbtSplits(totalCents: number | null, vatCents: numb
     lines.push({
       glCode: "2211",
       gstCode: "P2",
+      gstAmountCents: 0,
       amountCents: deductibleGross,
       note: "FBT 50-50: deductible half (GST-free)",
     })
@@ -158,6 +167,7 @@ export function entertainmentFbtSplits(totalCents: number | null, vatCents: numb
     lines.push({
       glCode: "2211",
       gstCode: "P1",
+      gstAmountCents: deductibleGst,
       amountCents: taxableEx,
       note: "FBT 50-50: deductible half (GST claimable)",
     })
@@ -167,6 +177,7 @@ export function entertainmentFbtSplits(totalCents: number | null, vatCents: numb
     lines.push({
       glCode: "2211",
       gstCode: "P2",
+      gstAmountCents: 0,
       amountCents: gstFree,
       note: "FBT 50-50: deductible half (GST-free component)",
     })
@@ -174,6 +185,7 @@ export function entertainmentFbtSplits(totalCents: number | null, vatCents: numb
     lines.push({
       glCode: "2211",
       gstCode: "P1",
+      gstAmountCents: deductibleGst,
       amountCents: Math.max(0, deductibleGross - deductibleGst),
       note: "FBT 50-50: deductible half (GST claimable)",
     })
@@ -734,21 +746,92 @@ function toEfiRow(row: SapRow, departmentCode: string, catalog: Catalog): SapRow
   return { ...row, glCode: efi.code, glName: efi.name }
 }
 
+function isForeignCurrency(currencyCode: string | null | undefined): boolean {
+  return Boolean(currencyCode && currencyCode.trim() && currencyCode.trim().toUpperCase() !== "AUD")
+}
+
+/**
+ * Resolves the AUD total and GST for a receipt on SAP export.
+ * For foreign-currency receipts, prefers the bank statement's settled AUD amount when matched,
+ * falling back to the FX API convertedTotalCents, and finally totalCents.
+ */
+export function effectiveAudAmounts(
+  receipt: SapReceipt,
+  statementAmountCents?: number | null
+): { totalCents: number | null; vatCents: number } {
+  const foreign = isForeignCurrency(receipt.currencyCode)
+  const origTotal = receipt.totalCents
+  let audTotal = origTotal
+
+  if (foreign) {
+    if (statementAmountCents != null && statementAmountCents > 0) {
+      audTotal = statementAmountCents
+    } else if (receipt.convertedTotalCents != null && receipt.convertedTotalCents > 0) {
+      audTotal = receipt.convertedTotalCents
+    }
+  } else if (origTotal == null && statementAmountCents != null) {
+    audTotal = statementAmountCents
+  }
+
+  let audVat = receipt.vatCents
+  if (audVat > 0 && origTotal && origTotal > 0 && audTotal != null && audTotal !== origTotal) {
+    audVat = Math.round(audVat * (audTotal / origTotal))
+  }
+
+  return { totalCents: audTotal, vatCents: audVat }
+}
+
+function scaleItemTotals(items: SapLineItem[], targetTotalCents: number | null): number[] {
+  const rawTotals = items.map((item) => item.totalCents)
+  const sum = rawTotals.reduce((acc, value) => acc + value, 0)
+  if (targetTotalCents == null || targetTotalCents <= 0 || sum <= 0 || sum === targetTotalCents) {
+    return rawTotals
+  }
+  let remaining = targetTotalCents
+  return rawTotals.map((value, index) => {
+    if (index === rawTotals.length - 1) return Math.max(0, remaining)
+    const scaled = Math.round((value / sum) * targetTotalCents)
+    remaining -= scaled
+    return scaled
+  })
+}
+
 function rowsForReceipt(
   receipt: SapReceipt,
   narrative: string,
   date: string | null,
   catalog: Catalog,
-  missing: boolean
+  missing: boolean,
+  statementAmountCents?: number | null
 ): SapRow[] {
   if (missing) return rowsForMissingReceipt(receipt, narrative, date, catalog)
+
+  const aud = effectiveAudAmounts(receipt, statementAmountCents)
+
+  if (receipt.splitMode === "line_items" && receipt.items && receipt.items.length > 0) {
+    const scaledTotals = scaleItemTotals(receipt.items, aud.totalCents)
+    return receipt.items.flatMap((item, index) => {
+      const itemTotalCents = scaledTotals[index]
+      const itemVatCents = item.hasGst ? Math.round(itemTotalCents / 11) : 0
+      const itemReceipt: SapReceipt = {
+        ...receipt,
+        name: item.name || receipt.name,
+        categoryCode: item.categoryCode || receipt.categoryCode,
+      }
+      const departmentCode = item.departmentCode || catalog.defaultDepartment || ""
+      return rowsForShare(itemReceipt, narrative, date, catalog, {
+        totalCents: itemTotalCents,
+        vatCents: itemVatCents,
+      }).map((row) => toEfiRow(row, departmentCode, catalog))
+    })
+  }
 
   const splits: DepartmentSplit[] =
     receipt.departments && receipt.departments.length > 0
       ? receipt.departments
       : [{ code: catalog.defaultDepartment ?? "", percent: 100 }]
 
-  return departmentShares(receipt.totalCents, receipt.vatCents, splits).flatMap((share) =>
+  return departmentShares(aud.totalCents, aud.vatCents, splits).flatMap((share) =>
     rowsForShare(receipt, narrative, date, catalog, share).map((row) => toEfiRow(row, share.code, catalog))
   )
 }
@@ -774,6 +857,7 @@ function rowsForShare(
       glName: catalog.categories.get(split.glCode) || "",
       project,
       gstCode: split.gstCode,
+      gstAmountCents: split.gstAmountCents,
       amountCents: split.amountCents,
       dimension: catalog.dimension,
       note: split.note || "",
@@ -791,6 +875,7 @@ function rowsForShare(
     glName,
     project,
     gstCode: split.gstCode,
+    gstAmountCents: split.gstAmountCents,
     amountCents: split.amountCents,
     dimension: catalog.dimension,
     note: split.note || "",
@@ -808,6 +893,7 @@ function rowsForMissingReceipt(receipt: SapReceipt, narrative: string, date: str
       glName: "",
       project: "",
       gstCode: "",
+      gstAmountCents: 0,
       amountCents: receipt.totalCents ?? 0,
       dimension: catalog.dimension,
       note: "No receipt uploaded. Amount is the card charge, GST unknown.",
@@ -843,7 +929,7 @@ export function sapRowsForStatement(
         true
       )
     }
-    return rowsForReceipt(receipt, line.narrative, line.postedOn, catalog, false)
+    return rowsForReceipt(receipt, line.narrative, line.postedOn, catalog, false, line.amountCents)
   })
 }
 

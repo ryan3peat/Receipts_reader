@@ -12,6 +12,7 @@ import {
 } from "@/lib/sap"
 import { prisma } from "@/lib/db"
 import { efiKey, parseSplits } from "@/lib/gl-resolve"
+import { readSplitMode, toSapLineItems } from "@/lib/line-items"
 import {
   syncAllNonExportedTransactionStatuses,
   syncTransactionStatusesFromMatches,
@@ -31,6 +32,7 @@ export function toSapReceipt(transaction: {
   currencyCode?: string | null
   convertedTotal?: number | null
   extra: unknown
+  items?: unknown
   merchant: string | null
   name: string | null
   description: string | null
@@ -51,6 +53,8 @@ export function toSapReceipt(transaction: {
     categoryCode: transaction.categoryCode,
     projectCode: transaction.projectCode,
     departments: parseSplits(transaction.departmentSplits),
+    items: toSapLineItems(transaction.items),
+    splitMode: readSplitMode(transaction.extra),
   }
 }
 

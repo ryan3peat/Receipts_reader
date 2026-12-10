@@ -9,6 +9,7 @@ import { incompleteTransactionFields } from "@/lib/stats"
 import { getCurrencies } from "@/models/currencies"
 import { getFields } from "@/models/fields"
 import { getFilesByTransactionId } from "@/models/files"
+import { listDepartments, personDepartments } from "@/models/gl-departments"
 import { getProjects } from "@/models/projects"
 import { getSettings } from "@/models/settings"
 import { getTransactionById } from "@/models/transactions"
@@ -30,6 +31,13 @@ export default async function TransactionPage({ params }: { params: Promise<{ tr
   const settings = await getSettings(user.id)
   const fields = await getFields(user.id)
   const projects = await getProjects(user.id)
+  const isAccounts = actor.effectiveRole === "accounts"
+  const [departments, ownerDepartments] = await Promise.all([
+    listDepartments(user.id),
+    personDepartments(user.id, transaction.ccUserId || transaction.submittedById || actor.user.id),
+  ])
+  const defaultDepartmentCode =
+    (ownerDepartments.find((department) => department.isDefault) ?? ownerDepartments[0])?.code || ""
   const incompleteFields = incompleteTransactionFields(fields, transaction)
 
   return (
@@ -58,7 +66,10 @@ export default async function TransactionPage({ params }: { params: Promise<{ tr
             settings={settings}
             fields={fields}
             projects={projects}
-            ccPeople={actor.effectiveRole === "accounts" ? await listMembers() : undefined}
+            departments={departments.map((department) => ({ code: department.code, name: department.name }))}
+            defaultDepartmentCode={defaultDepartmentCode}
+            isAccounts={isAccounts}
+            ccPeople={isAccounts ? await listMembers() : undefined}
           />
 
           {transaction.text && (

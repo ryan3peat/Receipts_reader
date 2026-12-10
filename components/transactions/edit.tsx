@@ -1,12 +1,12 @@
 "use client"
 
 import { deleteTransactionAction, saveTransactionAction } from "@/app/(app)/transactions/actions"
-import { ItemsDetectTool } from "@/components/agents/items-detect"
 import ToolWindow from "@/components/agents/tool-window"
 import { FormError } from "@/components/forms/error"
 import { FormSelectCategory } from "@/components/forms/select-category"
 import { DocumentKindTag } from "@/components/transactions/document-kind-tag"
 import { GlDepartmentPicker } from "@/components/transactions/gl-department-picker"
+import { LineItemsEditor } from "@/components/transactions/line-items-editor"
 import { FormSelectCurrency } from "@/components/forms/select-currency"
 import { FormSelectProject } from "@/components/forms/select-project"
 import { FormSelectType } from "@/components/forms/select-type"
@@ -17,7 +17,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { isFieldShownInForm } from "@/lib/field-validation"
 import type { DepartmentSplit } from "@/lib/gl-resolve"
 import type { GlOption, GlPicker } from "@/lib/gl-options"
-import { TransactionData } from "@/models/transactions"
+import {
+  calculateGstFromLineItems,
+  normalizeLineItems,
+  readSplitMode,
+  type LineItem,
+  type SplitMode,
+} from "@/lib/line-items"
 import { Currency, Field, Project, Transaction } from "@/prisma/client"
 import { Loader2, Save, Trash2 } from "lucide-react"
 import { useRouter } from "next/navigation"
@@ -33,6 +39,9 @@ export default function TransactionEditForm({
   currencies,
   fields,
   settings,
+  departments = [],
+  defaultDepartmentCode = "",
+  isAccounts = false,
   ccPeople,
 }: {
   transaction: Transaction
@@ -42,38 +51,74 @@ export default function TransactionEditForm({
   currencies: Currency[]
   fields: Field[]
   settings: Record<string, string>
+  departments?: { code: string; name: string }[]
+  defaultDepartmentCode?: string
+  isAccounts?: boolean
   /** Passed for Accounts only. Every member, so the CC user can be chosen. */
   ccPeople?: { id: string; name: string; email: string }[]
 }) {
   const [ccUserId, setCcUserId] = useState(transaction.ccUserId || "")
+  const [splitMode, setSplitMode] = useState<SplitMode>(() => readSplitMode(transaction.extra))
   const router = useRouter()
   const [deleteState, deleteAction, isDeleting] = useActionState(deleteTransactionAction, null)
   const [saveState, saveAction, isSaving] = useActionState(saveTransactionAction, null)
 
   const allExtraFields = fields.filter((field) => field.isExtra)
   const extraFields = allExtraFields.filter((field) => field.code !== "documentKind")
-  const [formData, setFormData] = useState({
-    name: transaction.name || "",
-    merchant: transaction.merchant || "",
-    description: transaction.description || "",
-    total: transaction.total ? transaction.total / 100 : 0.0,
-    currencyCode: transaction.currencyCode || settings.default_currency,
-    convertedTotal: transaction.convertedTotal ? transaction.convertedTotal / 100 : 0.0,
-    convertedCurrencyCode: transaction.convertedCurrencyCode,
-    type: transaction.type || "expense",
-    categoryCode: transaction.categoryCode || settings.default_category,
-    projectCode: transaction.projectCode || settings.default_project,
-    issuedAt: transaction.issuedAt ? transaction.issuedAt.toISOString().slice(0, 10) : "",
-    note: transaction.note || "",
-    items: transaction.items || [],
-    ...allExtraFields.reduce(
+  const [formData, setFormData] = useState(() => {
+    const extras = allExtraFields.reduce(
       (acc, field) => {
         acc[field.code] = transaction.extra?.[field.code as keyof typeof transaction.extra] || ""
         return acc
       },
       {} as Record<string, unknown>
-    ),
+    )
+    const receiptDefaultGst = Number(extras.vat) > 0 || Number(extras.vat_rate) === 10
+    return {
+      name: transaction.name || "",
+      merchant: transaction.merchant || "",
+      description: transaction.description || "",
+      total: transaction.total ? transaction.total / 100 : 0.0,
+      currencyCode: transaction.currencyCode || settings.default_currency,
+      convertedTotal: transaction.convertedTotal ? transaction.convertedTotal / 100 : 0.0,
+      convertedCurrencyCode: transaction.convertedCurrencyCode,
+      type: transaction.type || "expense",
+      categoryCode: transaction.categoryCode || settings.default_category,
+      projectCode: transaction.projectCode || settings.default_project,
+      issuedAt: transaction.issuedAt ? transaction.issuedAt.toISOString().slice(0, 10) : "",
+      note: transaction.note || "",
+      items: normalizeLineItems(transaction.items, {
+        categoryCode: transaction.glFieldKey || transaction.categoryCode || settings.default_category || "",
+        departmentCode: defaultDepartmentCode,
+        currencyCode: transaction.currencyCode || settings.default_currency || "AUD",
+        receiptDefaultGst,
+      }),
+      ...extras,
+    }
   })
+
+  const glOptions = useMemo(
+    () =>
+      picker
+        ? picker.fields.map((field) => ({ code: field.key, name: field.name }))
+        : categories.map((category) => ({ code: category.code, name: category.name })),
+    [picker, categories]
+  )
+
+  const handleItemsChange = (nextItems: LineItem[]) => {
+    const prevItems = (formData.items || []) as LineItem[]
+    const gstChanged = nextItems.some((item, idx) => item.hasGst !== prevItems[idx]?.hasGst)
+    setFormData((prev) => {
+      if (!gstChanged) return { ...prev, items: nextItems }
+      const nextVat = calculateGstFromLineItems(nextItems)
+      return {
+        ...prev,
+        items: nextItems,
+        vat: nextVat.toFixed(2),
+        vat_rate: nextItems.some((item) => item.hasGst) ? "10" : "0",
+      }
+    })
+  }
 
   const fieldMap = useMemo(() => {
     return fields.reduce(
@@ -241,7 +286,8 @@ export default function TransactionEditForm({
                 picker={picker}
                 initialCode={transaction.glFieldKey || formData.categoryCode}
                 initialSplits={transaction.departmentSplits as unknown as DepartmentSplit[] | null}
-                title="Category"
+                title="GL Code"
+                hideDepartmentSplit={splitMode === "line_items" && Array.isArray(formData.items) && formData.items.length > 0}
               />
             </div>
           ) : (
@@ -327,10 +373,28 @@ export default function TransactionEditForm({
       </div>
 
       {formData.items && Array.isArray(formData.items) && formData.items.length > 0 && (
-        <ToolWindow title="Detected items">
-          <ItemsDetectTool data={formData as TransactionData} />
+        <ToolWindow title="Line items">
+          <LineItemsEditor
+            items={formData.items as LineItem[]}
+            currencyCode={formData.currencyCode || settings.default_currency || "AUD"}
+            glOptions={glOptions}
+            departments={departments.length > 0 ? departments : (picker?.departments ?? [])}
+            defaultDepartmentCode={defaultDepartmentCode}
+            defaultCategoryCode={transaction.glFieldKey || formData.categoryCode}
+            canEditGst={isAccounts}
+            splitMode={splitMode}
+            onSplitModeChange={setSplitMode}
+            onChange={handleItemsChange}
+          />
         </ToolWindow>
       )}
+
+      <input type="hidden" name="items" value={JSON.stringify(formData.items || [])} />
+      <input
+        type="hidden"
+        name="splitMode"
+        value={Array.isArray(formData.items) && formData.items.length > 0 ? splitMode : "percent"}
+      />
 
       <div className="flex justify-between space-x-4 pt-6">
         <Button type="button" onClick={handleDelete} variant="destructive" disabled={isDeleting}>

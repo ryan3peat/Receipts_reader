@@ -12,7 +12,6 @@ import { getCategories } from "@/models/categories"
 import { getFields } from "@/models/fields"
 import { getProjects } from "@/models/projects"
 import { personGlFields } from "@/models/gl-departments"
-import { splitFileIntoReceipts } from "@/models/receipt-split"
 import { getSettings } from "@/models/settings"
 import { updateUser } from "@/models/users"
 import { NextRequest, NextResponse } from "next/server"
@@ -115,19 +114,11 @@ export async function POST(request: NextRequest) {
     await updateUser(user.id, { aiBalance: { decrement: 1 } })
   }
 
-  // Several receipts in one image. Accounts get one entry per receipt to review. Cardholders upload one
-  // receipt at a time, so theirs is never split; the form tells them to upload each receipt separately.
+  // Several receipts in one image. Cardholders are asked to upload each receipt individually;
+  // Accounts are given an option in the UI to split the image into separate transactions.
   const receipts = results.success ? receiptsInOutput(results.data?.output) : []
   if (results.data && receipts.length > 1) {
     results.data.multipleReceipts = receipts.length
-    if (actor.effectiveRole === "accounts") {
-      try {
-        results.data.splitInto = await splitFileIntoReceipts(user, file, receipts)
-      } catch (error) {
-        // The file is untouched, so Accounts can still review it as one receipt.
-        console.error("Failed to split receipts:", error)
-      }
-    }
   }
 
   const isRateLimited = !results.success && /\(HTTP 429\)/.test(results.error || "")

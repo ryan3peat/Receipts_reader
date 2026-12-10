@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { calculateGstFromLineItems, detectItemGst, normalizeLineItems } from "./line-items"
 import {
   classifyLine,
   entertainmentFbtSplits,
@@ -8,24 +9,25 @@ import {
   parseStatementOutput,
   netAmountAfterGstCents,
   resolveVatCents,
+  sapRowsForReceipts,
   sapRowsForStatement,
   type SapReceipt,
 } from "./sap"
 
 describe("gstLines", () => {
   it("marks a standard 10 percent receipt as P1 on the ex-GST amount", () => {
-    expect(gstLines(11000, 1000)).toEqual([{ gstCode: "P1", amountCents: 10000 }])
+    expect(gstLines(11000, 1000)).toEqual([{ gstCode: "P1", gstAmountCents: 1000, amountCents: 10000 }])
   })
 
   it("marks a GST-free receipt as P2", () => {
-    expect(gstLines(22800, 0)).toEqual([{ gstCode: "P2", amountCents: 22800 }])
+    expect(gstLines(22800, 0)).toEqual([{ gstCode: "P2", gstAmountCents: 0, amountCents: 22800 }])
   })
 
   it("splits a mixed receipt into a taxable line and a GST-free line", () => {
     // $159.45 charge, $13.00 GST. Taxable ex-GST is $130.00, GST-free remainder is $16.45.
     expect(gstLines(15945, 1300)).toEqual([
-      { gstCode: "P1", amountCents: 13000 },
-      { gstCode: "P2", amountCents: 1645, note: "Split because the receipt includes a GST-free component" },
+      { gstCode: "P1", gstAmountCents: 1300, amountCents: 13000 },
+      { gstCode: "P2", gstAmountCents: 0, amountCents: 1645, note: "Split because the receipt includes a GST-free component" },
     ])
   })
 })
@@ -38,18 +40,21 @@ describe("entertainmentFbtSplits", () => {
       {
         glCode: "2210",
         gstCode: "P2",
+        gstAmountCents: 0,
         amountCents: 2645,
         note: "FBT 50-50: non-deductible half (no GST claim)",
       },
       {
         glCode: "2211",
         gstCode: "P1",
+        gstAmountCents: 238,
         amountCents: 2380,
         note: "FBT 50-50: deductible half (GST claimable)",
       },
       {
         glCode: "2211",
         gstCode: "P2",
+        gstAmountCents: 0,
         amountCents: 26,
         note: "FBT 50-50: deductible half (GST-free component)",
       },
@@ -61,12 +66,14 @@ describe("entertainmentFbtSplits", () => {
       {
         glCode: "2210",
         gstCode: "P2",
+        gstAmountCents: 0,
         amountCents: 5500,
         note: "FBT 50-50: non-deductible half (no GST claim)",
       },
       {
         glCode: "2211",
         gstCode: "P1",
+        gstAmountCents: 500,
         amountCents: 5000,
         note: "FBT 50-50: deductible half (GST claimable)",
       },
@@ -349,5 +356,107 @@ describe("matchStatementLines", () => {
 describe("classifyLine", () => {
   it("treats a card fee as a fee even if the model called it a purchase", () => {
     expect(classifyLine("CARD FEE FEES", "purchase")).toBe("fee")
+  })
+})
+
+describe("FX to AUD in SAP export", () => {
+  const pulseway: SapReceipt = {
+    id: "pw-usd",
+    issuedOn: "2026-08-31",
+    totalCents: 354,
+    currencyCode: "USD",
+    convertedTotalCents: 545,
+    vatCents: 0,
+    merchant: "Pulseway",
+    name: "Pulseway subscription",
+    description: null,
+    categoryCode: "2065",
+    projectCode: null,
+  }
+
+  it("uses the matched bank statement AUD charge for foreign-currency receipts", () => {
+    const rows = sapRowsForStatement(
+      [
+        {
+          id: "stmt-pw",
+          postedOn: "2026-08-31",
+          narrative: "PULSEWAY SUBSCRIPTION DUBLIN (3.54 US dollar)",
+          amountCents: 552,
+          kind: "purchase",
+        },
+      ],
+      [pulseway],
+      { categories: new Map([["2065", "Software"]]), projects: new Map(), dimension: "LUKTHO" }
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0].amountCents).toBe(552)
+    expect(rows[0].gstAmountCents).toBe(0)
+  })
+
+  it("falls back to convertedTotalCents when exporting receipts without a statement", () => {
+    const rows = sapRowsForReceipts([pulseway], {
+      categories: new Map([["2065", "Software"]]),
+      projects: new Map(),
+      dimension: "LUKTHO",
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].amountCents).toBe(545)
+    expect(rows[0].gstAmountCents).toBe(0)
+  })
+})
+
+describe("Line-item splitting and Woolworths/IGA * and Coles % GST detection", () => {
+  it("detects * (Woolworths/IGA) and % (Coles) markers as GST applicable and calculates GST", () => {
+    expect(detectItemGst({ name: "*Coca Cola 1.25L", total: 3.3 })).toBe(true)
+    expect(detectItemGst({ name: "%Dishwashing Liquid", total: 5.5 })).toBe(true)
+    expect(detectItemGst({ name: "Dishwashing Liquid %", total: 5.5 })).toBe(true)
+    expect(detectItemGst({ name: "2% Lite Milk 2L", total: 4.5 })).toBe(false)
+    expect(detectItemGst({ name: "Fresh Milk 2L", total: 4.5 })).toBe(false)
+    const items = normalizeLineItems([
+      { name: "*Paper Towels", total: 11.0 },
+      { name: "Coles Foil %", total: 11.0 },
+      { name: "Bananas", total: 5.0 },
+    ])
+    expect(items.map((i) => i.hasGst)).toEqual([true, true, false])
+    expect(calculateGstFromLineItems(items)).toBe(2)
+  })
+
+  it("splits SAP rows by line item with per-item department, GL code, and GST", () => {
+    const receipt: SapReceipt = {
+      id: "woolies",
+      issuedOn: "2026-09-10",
+      totalCents: 1600,
+      currencyCode: "AUD",
+      convertedTotalCents: null,
+      vatCents: 100,
+      merchant: "Woolworths",
+      name: "Supermarket supplies",
+      description: null,
+      categoryCode: "2100",
+      projectCode: null,
+      splitMode: "line_items",
+      items: [
+        { name: "*Paper Towels", totalCents: 1100, categoryCode: "2100", departmentCode: "01", hasGst: true },
+        { name: "Bananas", totalCents: 500, categoryCode: "2105", departmentCode: "02", hasGst: false },
+      ],
+    }
+    const efi = new Map([
+      ["2100|01", { code: "2100-01", name: "Office Supplies - Ops" }],
+      ["2105|02", { code: "2105-02", name: "Staff Amenities - Sales" }],
+    ])
+    const rows = sapRowsForReceipts([receipt], {
+      categories: new Map([
+        ["2100", "Office Supplies"],
+        ["2105", "Staff Amenities"],
+      ]),
+      projects: new Map(),
+      dimension: "ANNMAD",
+      efi,
+      defaultDepartment: "01",
+    })
+    expect(rows.map((r) => [r.description, r.glCode, r.gstCode, r.gstAmountCents, r.amountCents])).toEqual([
+      ["*Paper Towels", "2100-01", "P1", 100, 1000],
+      ["Bananas", "2105-02", "P2", 0, 500],
+    ])
   })
 })

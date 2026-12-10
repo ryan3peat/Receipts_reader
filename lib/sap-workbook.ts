@@ -23,12 +23,25 @@ function writeHeader(sheet: ExcelJS.Worksheet, accountName: string, accountNumbe
   sheet.getCell("D4").value = "GL code from the Essential chart. Add the department suffix in SAP if this export does not include one."
   sheet.getCell("G4").value =
     "P1 = 10% GST. P2 = no GST. Mixed receipts add a second line. Entertainment 2210/2211 is split 50-50 for FBT."
-  sheet.getCell("H4").value = "Amount after GST"
-  sheet.getCell("I4").value = "Employee code"
+  sheet.getCell("H4").value = "GST Amount (AUD)"
+  sheet.getCell("I4").value = "Amount after GST (AUD)"
+  sheet.getCell("J4").value = "Employee code"
   sheet.getRow(4).alignment = { wrapText: true, vertical: "top" }
   sheet.getRow(4).height = 48
 
-  const headers = ["Date", "Narrative", "Description", "GL Code", "G/L Account Name", "Project", "GST", "Amount", "Dimension 1", "Note"]
+  const headers = [
+    "Date",
+    "Narrative",
+    "Description",
+    "GL Code",
+    "G/L Account Name",
+    "Project",
+    "GST",
+    "GST Amount",
+    "Amount",
+    "Dimension 1",
+    "Note",
+  ]
   headers.forEach((header, index) => {
     const cell = sheet.getCell(5, index + 1)
     cell.value = header
@@ -43,6 +56,7 @@ function writeHeader(sheet: ExcelJS.Worksheet, accountName: string, accountNumbe
     { width: 36 },
     { width: 18 },
     { width: 10 },
+    { width: 14 },
     { width: 14 },
     { width: 16 },
     { width: 64 },
@@ -70,12 +84,14 @@ export async function buildSapWorkbook(input: {
     excelRow.getCell(5).value = row.glName
     excelRow.getCell(6).value = row.project
     excelRow.getCell(7).value = row.gstCode
-    excelRow.getCell(8).value = dollars(row.amountCents)
+    excelRow.getCell(8).value = dollars(row.gstAmountCents)
     excelRow.getCell(8).numFmt = "#,##0.00"
-    excelRow.getCell(9).value = row.dimension
-    excelRow.getCell(10).value = row.note
+    excelRow.getCell(9).value = dollars(row.amountCents)
+    excelRow.getCell(9).numFmt = "#,##0.00"
+    excelRow.getCell(10).value = row.dimension
+    excelRow.getCell(11).value = row.note
     if (row.missing) {
-      for (let column = 1; column <= 10; column += 1) excelRow.getCell(column).fill = MISSING_FILL
+      for (let column = 1; column <= 11; column += 1) excelRow.getCell(column).fill = MISSING_FILL
       excelRow.getCell(3).font = { bold: true }
     }
   })

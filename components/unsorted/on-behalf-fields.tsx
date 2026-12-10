@@ -20,7 +20,17 @@ export type OnBehalfChoices = {
  * Accounts only. Confirms whose expense this is (the CC user) and which departments carry the cost.
  * Choosing a person starts the split on their own department.
  */
-export function OnBehalfFields({ people, departments, homeByPerson, defaultCcUserId }: OnBehalfChoices) {
+export function OnBehalfFields({
+  people,
+  departments,
+  homeByPerson,
+  defaultCcUserId,
+  hideDepartmentSplit = false,
+  onHomeDepartmentChange,
+}: OnBehalfChoices & {
+  hideDepartmentSplit?: boolean
+  onHomeDepartmentChange?: (code: string | undefined) => void
+}) {
   const homeOf = (personId: string) => (personId ? (homeByPerson[personId] ?? undefined) : undefined)
   const startHome = homeOf(defaultCcUserId ?? "")
 
@@ -34,6 +44,7 @@ export function OnBehalfFields({ people, departments, homeByPerson, defaultCcUse
     const next = homeOf(personId)
     setChecked(next ? [next] : [])
     setPercents(next ? { [next]: 100 } : {})
+    onHomeDepartmentChange?.(next)
   }
 
   function setDepartments(next: string[]) {
@@ -70,17 +81,19 @@ export function OnBehalfFields({ people, departments, homeByPerson, defaultCcUse
         <p className="text-xs text-muted-foreground">The person this expense belongs to. Check it before you save.</p>
       </div>
 
-      <ChargeTo
-        departments={departments}
-        homeCode={home}
-        homeLabel="their department"
-        allowEmpty
-        emptyHint="Not split. The CC user's own department is used when exported."
-        checked={checked}
-        percents={percents}
-        onDepartments={setDepartments}
-        onPercents={setPercents}
-      />
+      {!hideDepartmentSplit && (
+        <ChargeTo
+          departments={departments}
+          homeCode={home}
+          homeLabel="their department"
+          allowEmpty
+          emptyHint="Not split. The CC user's own department is used when exported."
+          checked={checked}
+          percents={percents}
+          onDepartments={setDepartments}
+          onPercents={setPercents}
+        />
+      )}
       <input type="hidden" name="departmentSplits" value={unchanged ? "" : JSON.stringify(splits)} />
     </div>
   )
