@@ -6,7 +6,8 @@ const globalForPrisma = globalThis as unknown as {
 }
 
 function createPrismaClient() {
-  // A few sockets let page loads run auth + list queries in parallel. Keep this low for serverless.
+  // Transaction-mode pooler (Supabase :6543) returns connections after each query.
+  // A small pool per warm instance is enough for parallel auth + list work.
   const adapter = new PrismaPg({
     connectionString: process.env.DATABASE_URL,
     max: 5,
