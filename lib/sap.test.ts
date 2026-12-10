@@ -393,6 +393,30 @@ describe("FX to AUD in SAP export", () => {
     expect(rows[0].gstAmountCents).toBe(0)
   })
 
+  it("uses statement AUD charge even when a foreign receipt was saved with currencyCode AUD", () => {
+    const mislabeledPulseway: SapReceipt = {
+      ...pulseway,
+      currencyCode: "AUD",
+      convertedTotalCents: null,
+    }
+    const rows = sapRowsForStatement(
+      [
+        {
+          id: "stmt-pw-aud",
+          postedOn: "2026-08-31",
+          narrative: "PULSEWAY SUBSCRIPTION DUBLIN (3.54 US dollar)",
+          amountCents: 495,
+          kind: "purchase",
+        },
+      ],
+      [mislabeledPulseway],
+      { categories: new Map([["2065", "Software"]]), projects: new Map(), dimension: "LUKTHO" }
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0].amountCents).toBe(495)
+    expect(rows[0].gstAmountCents).toBe(0)
+  })
+
   it("falls back to convertedTotalCents when exporting receipts without a statement", () => {
     const rows = sapRowsForReceipts([pulseway], {
       categories: new Map([["2065", "Software"]]),

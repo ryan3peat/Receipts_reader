@@ -668,10 +668,14 @@ export function foreignAmountOnNarrative(narrative: string): { cents: number; cu
 }
 
 /** True when the receipt's own-currency total equals the foreign amount printed on the statement line. */
-function foreignAmountMatches(receipt: SapReceipt, narrative: string): boolean {
+function foreignAmountMatches(receipt: SapReceipt, narrative: string, hits = 0): boolean {
   const foreign = foreignAmountOnNarrative(narrative)
-  if (!foreign || receipt.totalCents == null || !receipt.currencyCode) return false
-  if (receipt.currencyCode.toUpperCase() !== foreign.currencyCode) return false
+  if (!foreign || receipt.totalCents == null) return false
+  const code = receipt.currencyCode?.trim().toUpperCase() || ""
+  const currencyMatches = code === foreign.currencyCode
+  // Some foreign invoices only print "$" and get saved as AUD; still match when the merchant matches too.
+  const defaultAudWithMerchant = (!code || code === "AUD") && hits >= 1
+  if (!currencyMatches && !defaultAudWithMerchant) return false
   return Math.abs(receipt.totalCents - foreign.cents) <= Math.max(100, foreign.cents * 0.01)
 }
 
@@ -696,7 +700,7 @@ export function matchStatementLines(lines: StatementPurchase[], receipts: SapRec
       const fxSoft =
         hits >= 1 && (amountGap <= 2500 || amountGap / Math.max(line.amountCents, 1) <= 0.15)
       // Same foreign amount and currency as the bank printed: strongest signal, even when the AUD gap is large.
-      const foreignExact = foreignAmountMatches(receipt, line.narrative)
+      const foreignExact = foreignAmountMatches(receipt, line.narrative, hits)
       if (!tight && !fxSoft && !foreignExact) continue
       const score = foreignExact ? dayGap * 20 - 10000 : amountGap + dayGap * 20 - hits * 30
       pairs.push({ lineIndex, receipt, score })
@@ -757,9 +761,11 @@ function isForeignCurrency(currencyCode: string | null | undefined): boolean {
  */
 export function effectiveAudAmounts(
   receipt: SapReceipt,
-  statementAmountCents?: number | null
+  statementAmountCents?: number | null,
+  narrative?: string | null
 ): { totalCents: number | null; vatCents: number } {
-  const foreign = isForeignCurrency(receipt.currencyCode)
+  const foreign =
+    isForeignCurrency(receipt.currencyCode) || Boolean(narrative && foreignAmountOnNarrative(narrative))
   const origTotal = receipt.totalCents
   let audTotal = origTotal
 
@@ -806,7 +812,7 @@ function rowsForReceipt(
 ): SapRow[] {
   if (missing) return rowsForMissingReceipt(receipt, narrative, date, catalog)
 
-  const aud = effectiveAudAmounts(receipt, statementAmountCents)
+  const aud = effectiveAudAmounts(receipt, statementAmountCents, narrative)
 
   if (receipt.splitMode === "line_items" && receipt.items && receipt.items.length > 0) {
     const scaledTotals = scaleItemTotals(receipt.items, aud.totalCents)
