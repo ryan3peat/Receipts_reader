@@ -44,7 +44,7 @@ export const fieldsToJsonSchema = (fields: Field[]) => {
       receipts: {
         type: "array",
         description:
-          "Only when the file clearly shows more than one separate receipt or invoice, for example several receipts photographed together in one image: one entry per receipt with that receipt's own details. Leave this empty for a single receipt, even one with many line items. When there are several, still fill the top-level fields from the first receipt.",
+          "Only when the file clearly shows more than one separate purchase/transaction (for example two different merchants, dates, or distinct purchases photographed together): one entry per transaction with that receipt's own details. Leave this empty for a single transaction, including when an itemized receipt is photographed next to its matching EFTPOS/card payment slip for the same purchase. When there are several, still fill the top-level fields from the first receipt.",
         items: entrySchema,
       },
     },

@@ -69,11 +69,12 @@ export function LineItemsEditor({
         </div>
         <span className="text-xs text-muted-foreground">
           {splitMode === "line_items"
-            ? "Each line item posts to its selected GL code and department."
-            : "Whole bill is apportioned by department %. Review line-item GST below."}
+            ? "Each line item posts to its selected GL code, department, and GST setting."
+            : "Whole bill is apportioned by department percentages above."}
         </span>
       </div>
 
+      {splitMode === "line_items" && (
       <div className="overflow-x-auto rounded-md border bg-background">
         <table className="w-full text-sm">
           <thead>
@@ -177,6 +178,7 @@ export function LineItemsEditor({
           </tfoot>
         </table>
       </div>
+      )}
     </div>
   )
 }

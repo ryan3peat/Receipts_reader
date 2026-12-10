@@ -130,18 +130,14 @@ export default async function UnsortedPage({
               </div>
             </div>
 
-            <details className="rounded-lg border bg-background/80">
-              <summary className="cursor-pointer select-none px-4 py-2.5 text-sm font-medium text-muted-foreground hover:text-foreground">
-                Show scan preview
-              </summary>
-              <div className="border-t p-3 max-w-2xl">
-                <FilePreview file={file} />
-              </div>
-            </details>
-
             <div className="w-full">
               <AnalyzeForm
                 file={file}
+                preview={
+                  <Card className="overflow-hidden">
+                    <FilePreview file={file} />
+                  </Card>
+                }
                 categories={categories}
                 picker={picker}
                 projects={projects}

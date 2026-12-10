@@ -39,7 +39,7 @@ import { receiptsInOutput } from "@/lib/multi-receipt"
 import { format } from "date-fns"
 import { ArrowDownToLine, Brain, Loader2, Split, Trash2 } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { startTransition, useEffect, useActionState, useMemo, useRef, useState } from "react"
+import { startTransition, type ReactNode, useEffect, useActionState, useMemo, useRef, useState } from "react"
 import { useFormStatus } from "react-dom"
 import { DuplicateModal } from "../transactions/duplicate-modal"
 
@@ -66,6 +66,7 @@ function SaveButton({ isSaving, disabled = false }: { isSaving: boolean; disable
 
 export default function AnalyzeForm({
   file,
+  preview,
   categories,
   picker,
   projects,
@@ -77,6 +78,7 @@ export default function AnalyzeForm({
   accounts = null,
 }: {
   file: File
+  preview?: ReactNode
   categories: Pick<Category, "code" | "name" | "color">[]
   picker: GlPicker | null
   projects: Project[]
@@ -407,256 +409,293 @@ export default function AnalyzeForm({
 
   return (
     <>
-      {file.isSplitted ? (
-        <div className="flex justify-end">
-          <Badge variant="outline">This file has been split up</Badge>
+      {showMultiReceiptGate ? (
+        <div className="grid grid-cols-1 md:grid-cols-[320px_1fr] gap-5 items-start">
+          {preview && <div className="w-full">{preview}</div>}
+          <div className="w-full space-y-4">
+            {file.isSplitted ? (
+              <div className="flex justify-end">
+                <Badge variant="outline">This file has been split up</Badge>
+              </div>
+            ) : (
+              <Button className="w-full py-5 text-base" onClick={startAnalyze} disabled={isAnalyzing} data-analyze-button>
+                {isAnalyzing ? (
+                  <>
+                    <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                    <span>{analyzeStep}</span>
+                  </>
+                ) : (
+                  <>
+                    <Brain className="mr-1 h-4 w-4" />
+                    <span>{hasAnalyzed ? "Analyze again" : "Analyze with AI"}</span>
+                  </>
+                )}
+              </Button>
+            )}
+
+            {multipleReceipts > 1 && !isAccounts && (
+              <div className="space-y-3 rounded-md border border-red-300 bg-red-50 p-4 text-sm text-red-900">
+                <div className="font-semibold">
+                  {multipleReceipts} separate receipts detected in one image
+                </div>
+                <p>
+                  Please delete this upload and upload each receipt as its own individual image (you can still select and
+                  upload multiple individual images at once).
+                </p>
+                <div className="flex items-center gap-3">
+                  <Button
+                    type="button"
+                    onClick={() => startTransition(() => deleteAction(file.id))}
+                    variant="destructive"
+                    size="sm"
+                    disabled={isDeleting}
+                  >
+                    {isDeleting ? (
+                      <>
+                        <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                        Deleting...
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="mr-1 h-4 w-4" />
+                        Delete upload
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {multipleReceipts > 1 && isAccounts && !keepAsSingle && (
+              <div className="space-y-3 rounded-md border border-indigo-300 bg-indigo-50 p-4 text-sm text-indigo-950">
+                <div className="font-semibold">
+                  Step 1: Split {multipleReceipts} detected receipts before coding
+                </div>
+                <p className="text-indigo-900/90">
+                  AI found {multipleReceipts} distinct receipts in this scan. Split them into separate transactions first,
+                  then choose whole-bill % or line-item coding on each receipt.
+                </p>
+                {detectedReceipts.some((r) => Boolean(r.merchant || r.name || r.total)) && (
+                  <div className="overflow-x-auto rounded border border-indigo-200 bg-white">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b bg-indigo-50/70 text-left text-indigo-900">
+                          <th className="px-3 py-1.5">#</th>
+                          <th className="px-3 py-1.5">Merchant</th>
+                          <th className="px-3 py-1.5">Date</th>
+                          <th className="px-3 py-1.5 text-right">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-indigo-100">
+                        {detectedReceipts.map((r, index) => (
+                          <tr key={index}>
+                            <td className="px-3 py-1.5">{index + 1}</td>
+                            <td className="px-3 py-1.5 font-medium">
+                              {String(r.merchant || r.name || `Receipt ${index + 1}`)}
+                            </td>
+                            <td className="px-3 py-1.5">{String(r.issuedAt || "")}</td>
+                            <td className="px-3 py-1.5 text-right tabular-nums">
+                              {typeof r.total === "number" ? `$${r.total.toFixed(2)}` : String(r.total || "")}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    onClick={() => void handleSplitMultipleReceipts()}
+                    disabled={isSplittingReceipts}
+                  >
+                    {isSplittingReceipts ? (
+                      <>
+                        <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                        Splitting...
+                      </>
+                    ) : (
+                      <>
+                        <Split className="mr-1 h-4 w-4" />
+                        Split into {multipleReceipts} separate transactions
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setKeepAsSingle(true)}
+                    disabled={isSplittingReceipts}
+                  >
+                    Keep as 1 transaction
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {analyzeError && (
+              <div className="flex flex-col items-start gap-2">
+                <FormError>{analyzeError}</FormError>
+                <Button type="button" variant="outline" size="sm" onClick={() => void startAnalyze()} disabled={isAnalyzing}>
+                  Retry again
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
-        <Button className="w-full mb-6 py-6 text-lg" onClick={startAnalyze} disabled={isAnalyzing} data-analyze-button>
-          {isAnalyzing ? (
-            <>
-              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-              <span>{analyzeStep}</span>
-            </>
-          ) : (
-            <>
-              <Brain className="mr-1 h-4 w-4" />
-              <span>{hasAnalyzed ? "Analyze again" : "Analyze with AI"}</span>
-            </>
-          )}
-        </Button>
-      )}
+      <form className="space-y-5" action={saveAsTransaction}>
+        <div className="grid grid-cols-1 md:grid-cols-[320px_1fr] gap-5 items-start">
+          {preview && <div className="w-full">{preview}</div>}
+          <div className="w-full space-y-4">
+            {file.isSplitted ? (
+              <div className="flex justify-end">
+                <Badge variant="outline">This file has been split up</Badge>
+              </div>
+            ) : (
+              <Button className="w-full py-5 text-base" onClick={startAnalyze} disabled={isAnalyzing} data-analyze-button type="button">
+                {isAnalyzing ? (
+                  <>
+                    <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                    <span>{analyzeStep}</span>
+                  </>
+                ) : (
+                  <>
+                    <Brain className="mr-1 h-4 w-4" />
+                    <span>{hasAnalyzed ? "Analyze again" : "Analyze with AI"}</span>
+                  </>
+                )}
+              </Button>
+            )}
 
-      {multipleReceipts > 1 && !isAccounts && (
-        <div className="mb-4 space-y-3 rounded-md border border-red-300 bg-red-50 p-4 text-sm text-red-900">
-          <div className="font-semibold">
-            {multipleReceipts} separate receipts detected in one image
-          </div>
-          <p>
-            Please delete this upload and upload each receipt as its own individual image (you can still select and
-            upload multiple individual images at once).
-          </p>
-          <div className="flex items-center gap-3">
-            <Button
-              type="button"
-              onClick={() => startTransition(() => deleteAction(file.id))}
-              variant="destructive"
-              size="sm"
-              disabled={isDeleting}
-            >
-              {isDeleting ? (
-                <>
-                  <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-                  Deleting...
-                </>
+            {analyzeError && (
+              <div className="flex flex-col items-start gap-2">
+                <FormError>{analyzeError}</FormError>
+                <Button type="button" variant="outline" size="sm" onClick={() => void startAnalyze()} disabled={isAnalyzing}>
+                  Retry again
+                </Button>
+              </div>
+            )}
+
+            <DocumentKindTag value={(formData as { documentKind?: unknown }).documentKind} />
+            <input type="hidden" name="documentKind" value={String((formData as { documentKind?: unknown }).documentKind ?? "")} />
+            <input type="hidden" name="fileId" value={file.id} />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <FormInput
+                title={fieldMap.name.name}
+                name="name"
+                value={formData.name}
+                onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
+                isRequired={fieldMap.name.isRequired}
+              />
+
+              {isFieldShownInForm(fieldMap.merchant) ? (
+                <FormInput
+                  title={fieldMap.merchant.name}
+                  name="merchant"
+                  value={formData.merchant}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, merchant: e.target.value }))}
+                  isRequired={fieldMap.merchant.isRequired}
+                />
               ) : (
-                <>
-                  <Trash2 className="mr-1 h-4 w-4" />
-                  Delete upload
-                </>
+                <input type="hidden" name="merchant" value={formData.merchant} />
               )}
-            </Button>
-          </div>
-        </div>
-      )}
 
-      {multipleReceipts > 1 && isAccounts && !keepAsSingle && (
-        <div className="mb-4 space-y-3 rounded-md border border-indigo-300 bg-indigo-50 p-4 text-sm text-indigo-950">
-          <div className="font-semibold">
-            Step 1: Split {multipleReceipts} detected receipts before coding
-          </div>
-          <p className="text-indigo-900/90">
-            AI found {multipleReceipts} distinct receipts in this scan. Split them into separate transactions first,
-            then choose whole-bill % or line-item coding on each receipt.
-          </p>
-          {detectedReceipts.some((r) => Boolean(r.merchant || r.name || r.total)) && (
-            <div className="overflow-x-auto rounded border border-indigo-200 bg-white">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b bg-indigo-50/70 text-left text-indigo-900">
-                    <th className="px-3 py-1.5">#</th>
-                    <th className="px-3 py-1.5">Merchant</th>
-                    <th className="px-3 py-1.5">Date</th>
-                    <th className="px-3 py-1.5 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-indigo-100">
-                  {detectedReceipts.map((r, index) => (
-                    <tr key={index}>
-                      <td className="px-3 py-1.5">{index + 1}</td>
-                      <td className="px-3 py-1.5 font-medium">
-                        {String(r.merchant || r.name || `Receipt ${index + 1}`)}
-                      </td>
-                      <td className="px-3 py-1.5">{String(r.issuedAt || "")}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">
-                        {typeof r.total === "number" ? `$${r.total.toFixed(2)}` : String(r.total || "")}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              {isFieldShownInForm(fieldMap.issuedAt) ? (
+                <FormInput
+                  title={fieldMap.issuedAt.name}
+                  type="date"
+                  name="issuedAt"
+                  value={formData.issuedAt}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, issuedAt: e.target.value }))}
+                  isRequired={fieldMap.issuedAt.isRequired}
+                />
+              ) : (
+                <input type="hidden" name="issuedAt" value={formData.issuedAt} />
+              )}
+
+              <FormInput
+                title={fieldMap.total.name}
+                name="total"
+                type="number"
+                step="0.01"
+                value={formData.total || ""}
+                onChange={(e) => {
+                  const newValue = parseFloat(e.target.value || "0")
+                  if (!isNaN(newValue)) {
+                    setFormData((prev) => ({ ...prev, total: newValue }))
+                  }
+                }}
+                isRequired={fieldMap.total.isRequired}
+              />
             </div>
-          )}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              onClick={() => void handleSplitMultipleReceipts()}
-              disabled={isSplittingReceipts}
-            >
-              {isSplittingReceipts ? (
-                <>
-                  <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-                  Splitting...
-                </>
+
+            {isFieldShownInForm(fieldMap.description) ? (
+              <FormInput
+                title={fieldMap.description.name}
+                name="description"
+                value={formData.description}
+                onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
+                isRequired={fieldMap.description.isRequired}
+              />
+            ) : (
+              <input type="hidden" name="description" value={formData.description} />
+            )}
+
+            <div className="flex flex-wrap items-end gap-4">
+              {isFieldShownInForm(fieldMap.currencyCode) ? (
+                <FormSelectCurrency
+                  title={fieldMap.currencyCode.name}
+                  currencies={currencies}
+                  name="currencyCode"
+                  value={formData.currencyCode}
+                  onValueChange={(value) => setFormData((prev) => ({ ...prev, currencyCode: value }))}
+                  isRequired={fieldMap.currencyCode.isRequired}
+                />
               ) : (
-                <>
-                  <Split className="mr-1 h-4 w-4" />
-                  Split into {multipleReceipts} separate transactions
-                </>
+                <input type="hidden" name="currencyCode" value={formData.currencyCode} />
               )}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setKeepAsSingle(true)}
-              disabled={isSplittingReceipts}
-            >
-              Keep as 1 transaction
-            </Button>
-          </div>
-        </div>
-      )}
 
-      {analyzeError && (
-        <div className="mb-4 flex flex-col items-start gap-2">
-          <FormError>{analyzeError}</FormError>
-          <Button type="button" variant="outline" size="sm" onClick={() => void startAnalyze()} disabled={isAnalyzing}>
-            Retry again
-          </Button>
-        </div>
-      )}
+              {isFieldShownInForm(fieldMap.type) ? (
+                <FormSelectType
+                  title={fieldMap.type.name}
+                  name="type"
+                  value={formData.type}
+                  onValueChange={(value) => setFormData((prev) => ({ ...prev, type: value }))}
+                  isRequired={fieldMap.type.isRequired}
+                />
+              ) : (
+                <input type="hidden" name="type" value={formData.type} />
+              )}
 
-      {!showMultiReceiptGate && (
-      <form className="space-y-4" action={saveAsTransaction}>
-        <DocumentKindTag value={(formData as { documentKind?: unknown }).documentKind} />
-        <input type="hidden" name="documentKind" value={String((formData as { documentKind?: unknown }).documentKind ?? "")} />
-        <input type="hidden" name="fileId" value={file.id} />
+              <NetAmountAfterGst
+                total={formData.total}
+                vat={(formData as Record<string, unknown>).vat as string | number}
+                vatRate={(formData as Record<string, unknown>).vat_rate as string | number}
+              />
+            </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <FormInput
-            title={fieldMap.name.name}
-            name="name"
-            value={formData.name}
-            onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
-            isRequired={fieldMap.name.isRequired}
-          />
-
-          {isFieldShownInForm(fieldMap.merchant) ? (
-            <FormInput
-              title={fieldMap.merchant.name}
-              name="merchant"
-              value={formData.merchant}
-              onChange={(e) => setFormData((prev) => ({ ...prev, merchant: e.target.value }))}
-              isRequired={fieldMap.merchant.isRequired}
-            />
-          ) : (
-            <input type="hidden" name="merchant" value={formData.merchant} />
-          )}
-
-          {isFieldShownInForm(fieldMap.issuedAt) ? (
-            <FormInput
-              title={fieldMap.issuedAt.name}
-              type="date"
-              name="issuedAt"
-              value={formData.issuedAt}
-              onChange={(e) => setFormData((prev) => ({ ...prev, issuedAt: e.target.value }))}
-              isRequired={fieldMap.issuedAt.isRequired}
-            />
-          ) : (
-            <input type="hidden" name="issuedAt" value={formData.issuedAt} />
-          )}
-
-          <FormInput
-            title={fieldMap.total.name}
-            name="total"
-            type="number"
-            step="0.01"
-            value={formData.total || ""}
-            onChange={(e) => {
-              const newValue = parseFloat(e.target.value || "0")
-              if (!isNaN(newValue)) {
-                setFormData((prev) => ({ ...prev, total: newValue }))
-              }
-            }}
-            isRequired={fieldMap.total.isRequired}
-          />
-        </div>
-
-        {isFieldShownInForm(fieldMap.description) ? (
-          <FormInput
-            title={fieldMap.description.name}
-            name="description"
-            value={formData.description}
-            onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
-            isRequired={fieldMap.description.isRequired}
-          />
-        ) : (
-          <input type="hidden" name="description" value={formData.description} />
-        )}
-
-        <div className="flex flex-wrap items-end gap-4">
-          {isFieldShownInForm(fieldMap.currencyCode) ? (
-            <FormSelectCurrency
-              title={fieldMap.currencyCode.name}
-              currencies={currencies}
-              name="currencyCode"
-              value={formData.currencyCode}
-              onValueChange={(value) => setFormData((prev) => ({ ...prev, currencyCode: value }))}
-              isRequired={fieldMap.currencyCode.isRequired}
-            />
-          ) : (
-            <input type="hidden" name="currencyCode" value={formData.currencyCode} />
-          )}
-
-          {isFieldShownInForm(fieldMap.type) ? (
-            <FormSelectType
-              title={fieldMap.type.name}
-              name="type"
-              value={formData.type}
-              onValueChange={(value) => setFormData((prev) => ({ ...prev, type: value }))}
-              isRequired={fieldMap.type.isRequired}
-            />
-          ) : (
-            <input type="hidden" name="type" value={formData.type} />
-          )}
-
-          <NetAmountAfterGst
-            total={formData.total}
-            vat={(formData as Record<string, unknown>).vat as string | number}
-            vatRate={(formData as Record<string, unknown>).vat_rate as string | number}
-          />
-        </div>
-
-        {formData.total != 0 && formData.currencyCode && formData.currencyCode !== settings.default_currency && (
-          <ToolWindow
-            title={`Exchange rate on ${format(
-              formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date(),
-              "LLLL dd, yyyy"
-            )}`}
-          >
-            <CurrencyConverterTool
-              originalTotal={formData.total}
-              originalCurrencyCode={formData.currencyCode}
-              targetCurrencyCode={settings.default_currency}
-              date={formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date()}
-              onChange={(value) => setFormData((prev) => ({ ...prev, convertedTotal: value }))}
-            />
-            <input type="hidden" name="convertedCurrencyCode" value={settings.default_currency} />
-          </ToolWindow>
-        )}
+            {formData.total != 0 && formData.currencyCode && formData.currencyCode !== settings.default_currency && (
+              <ToolWindow
+                title={`Exchange rate on ${format(
+                  formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date(),
+                  "LLLL dd, yyyy"
+                )}`}
+              >
+                <CurrencyConverterTool
+                  originalTotal={formData.total}
+                  originalCurrencyCode={formData.currencyCode}
+                  targetCurrencyCode={settings.default_currency}
+                  date={formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date()}
+                  onChange={(value) => setFormData((prev) => ({ ...prev, convertedTotal: value }))}
+                />
+                <input type="hidden" name="convertedCurrencyCode" value={settings.default_currency} />
+              </ToolWindow>
+            )}
 
         <div className="flex flex-row gap-4">
           {isFieldShownInForm(fieldMap.categoryCode) ? (
@@ -741,9 +780,11 @@ export default function AnalyzeForm({
             />
           )
         )}
+          </div>
+        </div>
 
         {formData.items && formData.items.length > 0 && (
-          <ToolWindow title="Line items">
+          <ToolWindow title="Cost allocation & line items">
             <LineItemsEditor
               items={formData.items as LineItem[]}
               currencyCode={formData.currencyCode || settings.default_currency || "AUD"}
