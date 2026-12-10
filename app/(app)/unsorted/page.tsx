@@ -114,21 +114,30 @@ export default async function UnsortedPage({
           <Card
             key={file.id}
             id={file.id}
-            className="flex flex-row flex-wrap md:flex-nowrap justify-center items-start gap-5 p-5 bg-gradient-to-br from-violet-50/80 via-indigo-50/80 to-white border-violet-200/60 rounded-2xl"
+            className="flex flex-col gap-4 p-5 bg-gradient-to-br from-violet-50/80 via-indigo-50/80 to-white border-violet-200/60 rounded-2xl"
           >
-            <div className="w-full max-w-[500px]">
-              {isAccounts && (
-                <p className="mb-2 text-sm text-muted-foreground">
-                  Uploaded by{" "}
-                  <span className="font-medium text-foreground">
-                    {file.submittedBy?.name || file.submittedBy?.email || "Unknown"}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-violet-200/60 pb-3">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-semibold text-foreground">{file.filename}</span>
+                {isAccounts && (
+                  <span className="text-muted-foreground">
+                    Uploaded by{" "}
+                    <span className="font-medium text-foreground">
+                      {file.submittedBy?.name || file.submittedBy?.email || "Unknown"}
+                    </span>
                   </span>
-                </p>
-              )}
-              <Card>
-                <FilePreview file={file} />
-              </Card>
+                )}
+              </div>
             </div>
+
+            <details className="rounded-lg border bg-background/80">
+              <summary className="cursor-pointer select-none px-4 py-2.5 text-sm font-medium text-muted-foreground hover:text-foreground">
+                Show scan preview
+              </summary>
+              <div className="border-t p-3 max-w-2xl">
+                <FilePreview file={file} />
+              </div>
+            </details>
 
             <div className="w-full">
               <AnalyzeForm

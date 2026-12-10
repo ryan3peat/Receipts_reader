@@ -93,9 +93,12 @@ export default function AnalyzeForm({
   const isAccounts = Boolean(accounts)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [isSplittingReceipts, setIsSplittingReceipts] = useState(false)
-  const [multipleReceipts, setMultipleReceipts] = useState(() =>
-    receiptsInOutput(file.cachedParseResult).length
+  const [detectedReceipts, setDetectedReceipts] = useState<Record<string, unknown>[]>(() =>
+    receiptsInOutput(file.cachedParseResult)
   )
+  const [keepAsSingle, setKeepAsSingle] = useState(false)
+  const multipleReceipts = detectedReceipts.length
+  const showMultiReceiptGate = multipleReceipts > 1 && (!isAccounts || !keepAsSingle)
   const [splitMode, setSplitMode] = useState<SplitMode>("percent")
   const [defaultDepartmentCode, setDefaultDepartmentCode] = useState<string>(() => {
     if (accounts) {
@@ -324,8 +327,16 @@ export default function AnalyzeForm({
         setAnalyzeError(results.error ? results.error : "Something went wrong...")
       } else {
         setHasAnalyzed(true)
-        const detectedMulti = results.data?.multipleReceipts ?? 0
-        setMultipleReceipts(detectedMulti)
+        const foundReceipts = receiptsInOutput(results.data?.output)
+        const detectedMulti = results.data?.multipleReceipts ?? foundReceipts.length
+        setDetectedReceipts(
+          foundReceipts.length > 1
+            ? foundReceipts
+            : detectedMulti > 1
+              ? Array.from({ length: detectedMulti }, () => ({}))
+              : []
+        )
+        setKeepAsSingle(false)
         if (detectedMulti > 1) {
           showNotification({
             code: "global.banner",
@@ -363,7 +374,9 @@ export default function AnalyzeForm({
               receiptDefaultGst,
             })
             next.items = normalized
-            const hasTaxMarker = normalized.some((item) => hasSupermarketGstMarker(item.name))
+            const merchantText = String(next.merchant || next.name || "").toLowerCase()
+            const isSupermarket = /woolworth|coles|iga\b/.test(merchantText)
+            const hasTaxMarker = isSupermarket && normalized.some((item) => hasSupermarketGstMarker(item.name))
             if (hasTaxMarker) {
               const calculatedVat = calculateGstFromLineItems(normalized)
               ;(next as Record<string, unknown>).vat = calculatedVat.toFixed(2)
@@ -415,37 +428,105 @@ export default function AnalyzeForm({
       )}
 
       {multipleReceipts > 1 && !isAccounts && (
-        <div className="mb-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900">
-          This image appears to contain {multipleReceipts} receipts. Please delete this upload and upload each receipt
-          as its own individual image (you can still select and upload multiple individual images at once).
+        <div className="mb-4 space-y-3 rounded-md border border-red-300 bg-red-50 p-4 text-sm text-red-900">
+          <div className="font-semibold">
+            {multipleReceipts} separate receipts detected in one image
+          </div>
+          <p>
+            Please delete this upload and upload each receipt as its own individual image (you can still select and
+            upload multiple individual images at once).
+          </p>
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              onClick={() => startTransition(() => deleteAction(file.id))}
+              variant="destructive"
+              size="sm"
+              disabled={isDeleting}
+            >
+              {isDeleting ? (
+                <>
+                  <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="mr-1 h-4 w-4" />
+                  Delete upload
+                </>
+              )}
+            </Button>
+          </div>
         </div>
       )}
 
-      {multipleReceipts > 1 && isAccounts && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-indigo-300 bg-indigo-50 p-3 text-sm text-indigo-950">
-          <span>
-            This image appears to contain {multipleReceipts} separate receipts. Would you like to split them into
-            separate transactions?
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            onClick={() => void handleSplitMultipleReceipts()}
-            disabled={isSplittingReceipts}
-          >
-            {isSplittingReceipts ? (
-              <>
-                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-                Splitting...
-              </>
-            ) : (
-              <>
-                <Split className="mr-1 h-4 w-4" />
-                Split into {multipleReceipts} separate transactions
-              </>
-            )}
-          </Button>
+      {multipleReceipts > 1 && isAccounts && !keepAsSingle && (
+        <div className="mb-4 space-y-3 rounded-md border border-indigo-300 bg-indigo-50 p-4 text-sm text-indigo-950">
+          <div className="font-semibold">
+            Step 1: Split {multipleReceipts} detected receipts before coding
+          </div>
+          <p className="text-indigo-900/90">
+            AI found {multipleReceipts} distinct receipts in this scan. Split them into separate transactions first,
+            then choose whole-bill % or line-item coding on each receipt.
+          </p>
+          {detectedReceipts.some((r) => Boolean(r.merchant || r.name || r.total)) && (
+            <div className="overflow-x-auto rounded border border-indigo-200 bg-white">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b bg-indigo-50/70 text-left text-indigo-900">
+                    <th className="px-3 py-1.5">#</th>
+                    <th className="px-3 py-1.5">Merchant</th>
+                    <th className="px-3 py-1.5">Date</th>
+                    <th className="px-3 py-1.5 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-indigo-100">
+                  {detectedReceipts.map((r, index) => (
+                    <tr key={index}>
+                      <td className="px-3 py-1.5">{index + 1}</td>
+                      <td className="px-3 py-1.5 font-medium">
+                        {String(r.merchant || r.name || `Receipt ${index + 1}`)}
+                      </td>
+                      <td className="px-3 py-1.5">{String(r.issuedAt || "")}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">
+                        {typeof r.total === "number" ? `$${r.total.toFixed(2)}` : String(r.total || "")}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              onClick={() => void handleSplitMultipleReceipts()}
+              disabled={isSplittingReceipts}
+            >
+              {isSplittingReceipts ? (
+                <>
+                  <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                  Splitting...
+                </>
+              ) : (
+                <>
+                  <Split className="mr-1 h-4 w-4" />
+                  Split into {multipleReceipts} separate transactions
+                </>
+              )}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setKeepAsSingle(true)}
+              disabled={isSplittingReceipts}
+            >
+              Keep as 1 transaction
+            </Button>
+          </div>
         </div>
       )}
 
@@ -458,29 +539,61 @@ export default function AnalyzeForm({
         </div>
       )}
 
+      {!showMultiReceiptGate && (
       <form className="space-y-4" action={saveAsTransaction}>
         <DocumentKindTag value={(formData as { documentKind?: unknown }).documentKind} />
         <input type="hidden" name="documentKind" value={String((formData as { documentKind?: unknown }).documentKind ?? "")} />
         <input type="hidden" name="fileId" value={file.id} />
-        <FormInput
-          title={fieldMap.name.name}
-          name="name"
-          value={formData.name}
-          onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
-          isRequired={fieldMap.name.isRequired}
-        />
 
-        {isFieldShownInForm(fieldMap.merchant) ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <FormInput
-            title={fieldMap.merchant.name}
-            name="merchant"
-            value={formData.merchant}
-            onChange={(e) => setFormData((prev) => ({ ...prev, merchant: e.target.value }))}
-            isRequired={fieldMap.merchant.isRequired}
+            title={fieldMap.name.name}
+            name="name"
+            value={formData.name}
+            onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
+            isRequired={fieldMap.name.isRequired}
           />
-        ) : (
-          <input type="hidden" name="merchant" value={formData.merchant} />
-        )}
+
+          {isFieldShownInForm(fieldMap.merchant) ? (
+            <FormInput
+              title={fieldMap.merchant.name}
+              name="merchant"
+              value={formData.merchant}
+              onChange={(e) => setFormData((prev) => ({ ...prev, merchant: e.target.value }))}
+              isRequired={fieldMap.merchant.isRequired}
+            />
+          ) : (
+            <input type="hidden" name="merchant" value={formData.merchant} />
+          )}
+
+          {isFieldShownInForm(fieldMap.issuedAt) ? (
+            <FormInput
+              title={fieldMap.issuedAt.name}
+              type="date"
+              name="issuedAt"
+              value={formData.issuedAt}
+              onChange={(e) => setFormData((prev) => ({ ...prev, issuedAt: e.target.value }))}
+              isRequired={fieldMap.issuedAt.isRequired}
+            />
+          ) : (
+            <input type="hidden" name="issuedAt" value={formData.issuedAt} />
+          )}
+
+          <FormInput
+            title={fieldMap.total.name}
+            name="total"
+            type="number"
+            step="0.01"
+            value={formData.total || ""}
+            onChange={(e) => {
+              const newValue = parseFloat(e.target.value || "0")
+              if (!isNaN(newValue)) {
+                setFormData((prev) => ({ ...prev, total: newValue }))
+              }
+            }}
+            isRequired={fieldMap.total.isRequired}
+          />
+        </div>
 
         {isFieldShownInForm(fieldMap.description) ? (
           <FormInput
@@ -494,23 +607,7 @@ export default function AnalyzeForm({
           <input type="hidden" name="description" value={formData.description} />
         )}
 
-        <div className="flex flex-wrap gap-4">
-          <FormInput
-            title={fieldMap.total.name}
-            name="total"
-            type="number"
-            step="0.01"
-            value={formData.total || ""}
-            onChange={(e) => {
-              const newValue = parseFloat(e.target.value || "0")
-              if (!isNaN(newValue)) {
-                setFormData((prev) => ({ ...prev, total: newValue }))
-              }
-            }}
-            className="w-32"
-            isRequired={fieldMap.total.isRequired}
-          />
-
+        <div className="flex flex-wrap items-end gap-4">
           {isFieldShownInForm(fieldMap.currencyCode) ? (
             <FormSelectCurrency
               title={fieldMap.currencyCode.name}
@@ -560,21 +657,6 @@ export default function AnalyzeForm({
             <input type="hidden" name="convertedCurrencyCode" value={settings.default_currency} />
           </ToolWindow>
         )}
-
-        <div className="flex flex-row gap-4">
-          {isFieldShownInForm(fieldMap.issuedAt) ? (
-            <FormInput
-              title={fieldMap.issuedAt.name}
-              type="date"
-              name="issuedAt"
-              value={formData.issuedAt}
-              onChange={(e) => setFormData((prev) => ({ ...prev, issuedAt: e.target.value }))}
-              isRequired={fieldMap.issuedAt.isRequired}
-            />
-          ) : (
-            <input type="hidden" name="issuedAt" value={formData.issuedAt} />
-          )}
-        </div>
 
         <div className="flex flex-row gap-4">
           {isFieldShownInForm(fieldMap.categoryCode) ? (
@@ -722,6 +804,7 @@ export default function AnalyzeForm({
           {saveError && <FormError>{saveError}</FormError>}
         </div>
       </form>
+      )}
       <DuplicateModal
         isOpen={isDuplicateModalOpen}
         onOpenChange={setIsDuplicateModalOpen}
