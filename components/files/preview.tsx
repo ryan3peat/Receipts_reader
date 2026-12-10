@@ -3,7 +3,6 @@
 import { formatBytes } from "@/lib/utils"
 import { File } from "@/prisma/client"
 import Image from "next/image"
-import Link from "next/link"
 import { useState } from "react"
 
 export function FilePreview({ file }: { file: File }) {
@@ -35,7 +34,9 @@ export function FilePreview({ file }: { file: File }) {
         </div>
         <div className="flex flex-col gap-2 mt-2 overflow-hidden">
           <h2 className="text-md underline font-semibold overflow-ellipsis">
-            <Link href={`/files/download/${file.id}`}>{file.filename}</Link>
+            <a href={`/files/download/${file.id}`} download={file.filename}>
+              {file.filename}
+            </a>
           </h2>
           <p className="text-sm overflow-ellipsis">
             <strong>Type:</strong> {file.mimetype}

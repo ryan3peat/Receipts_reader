@@ -228,6 +228,7 @@ export default function AnalyzeForm({
 
   const handleSplitMultipleReceipts = async () => {
     setIsSplittingReceipts(true)
+    setAnalyzeError("")
     try {
       const result = await splitMultipleReceiptsAction(file.id)
       if (result.success) {
@@ -238,12 +239,22 @@ export default function AnalyzeForm({
         })
         router.refresh()
       } else {
+        const message = result.error || "Failed to split receipts"
+        setAnalyzeError(message)
         showNotification({
           code: "global.banner",
-          message: result.error || "Failed to split receipts",
+          message,
           type: "failed",
         })
       }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to split receipts"
+      setAnalyzeError(message)
+      showNotification({
+        code: "global.banner",
+        message,
+        type: "failed",
+      })
     } finally {
       setIsSplittingReceipts(false)
     }
