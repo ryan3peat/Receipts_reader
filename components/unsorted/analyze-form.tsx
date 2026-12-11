@@ -12,7 +12,6 @@ import ToolWindow from "@/components/agents/tool-window"
 import { FormError } from "@/components/forms/error"
 import { FormSelectCategory } from "@/components/forms/select-category"
 import { FormSelectCurrency } from "@/components/forms/select-currency"
-import { FormSelectProject } from "@/components/forms/select-project"
 import { DocumentKindTag } from "@/components/transactions/document-kind-tag"
 import { GlDepartmentPicker } from "@/components/transactions/gl-department-picker"
 import { LineItemsEditor } from "@/components/transactions/line-items-editor"
@@ -25,7 +24,6 @@ import {
   type LineItem,
   type SplitMode,
 } from "@/lib/line-items"
-import { FormSelectType } from "@/components/forms/select-type"
 import { NetAmountAfterGst } from "@/components/forms/net-amount-after-gst"
 import { FormInput, FormTextarea } from "@/components/forms/simple"
 import { Badge } from "@/components/ui/badge"
@@ -139,7 +137,11 @@ export default function AnalyzeForm({
   }, [fields])
 
   const allExtraFields = useMemo(() => fields.filter((field) => field.isExtra), [fields])
-  const extraFields = useMemo(() => allExtraFields.filter((field) => field.code !== "documentKind"), [allExtraFields])
+  // GST amount is edited in the financials row; keep other extras (e.g. GST rate) below.
+  const extraFields = useMemo(
+    () => allExtraFields.filter((field) => field.code !== "documentKind" && field.code !== "vat"),
+    [allExtraFields]
+  )
   const initialFormState = useMemo(() => {
     const baseState = {
       name: file.filename,
@@ -594,203 +596,353 @@ export default function AnalyzeForm({
             <DocumentKindTag value={(formData as { documentKind?: unknown }).documentKind} />
             <input type="hidden" name="documentKind" value={String((formData as { documentKind?: unknown }).documentKind ?? "")} />
             <input type="hidden" name="fileId" value={file.id} />
+            <input type="hidden" name="description" value={formData.description || formData.name} />
+            <input type="hidden" name="type" value={formData.type} />
+            <input type="hidden" name="projectCode" value={formData.projectCode} />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <FormInput
-                title={fieldMap.name.name}
-                name="name"
-                value={formData.name}
-                onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
-                isRequired={fieldMap.name.isRequired}
-              />
-
-              {isFieldShownInForm(fieldMap.merchant) ? (
-                <FormInput
-                  title={fieldMap.merchant.name}
-                  name="merchant"
-                  value={formData.merchant}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, merchant: e.target.value }))}
-                  isRequired={fieldMap.merchant.isRequired}
-                />
-              ) : (
-                <input type="hidden" name="merchant" value={formData.merchant} />
-              )}
-
-              {isFieldShownInForm(fieldMap.issuedAt) ? (
-                <FormInput
-                  title={fieldMap.issuedAt.name}
-                  type="date"
-                  name="issuedAt"
-                  value={formData.issuedAt}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, issuedAt: e.target.value }))}
-                  isRequired={fieldMap.issuedAt.isRequired}
-                />
-              ) : (
-                <input type="hidden" name="issuedAt" value={formData.issuedAt} />
-              )}
-
-              <FormInput
-                title={fieldMap.total.name}
-                name="total"
-                type="number"
-                step="0.01"
-                value={formData.total || ""}
-                onChange={(e) => {
-                  const newValue = parseFloat(e.target.value || "0")
-                  if (!isNaN(newValue)) {
-                    setFormData((prev) => ({ ...prev, total: newValue }))
-                  }
-                }}
-                isRequired={fieldMap.total.isRequired}
-              />
-            </div>
-
-            {isFieldShownInForm(fieldMap.description) ? (
-              <FormInput
-                title={fieldMap.description.name}
-                name="description"
-                value={formData.description}
-                onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
-                isRequired={fieldMap.description.isRequired}
-              />
-            ) : (
-              <input type="hidden" name="description" value={formData.description} />
-            )}
-
-            <div className="flex flex-wrap items-end gap-4">
-              {isFieldShownInForm(fieldMap.currencyCode) ? (
-                <FormSelectCurrency
-                  title={fieldMap.currencyCode.name}
-                  currencies={currencies}
-                  name="currencyCode"
-                  value={formData.currencyCode}
-                  onValueChange={(value) => setFormData((prev) => ({ ...prev, currencyCode: value }))}
-                  isRequired={fieldMap.currencyCode.isRequired}
-                />
-              ) : (
-                <input type="hidden" name="currencyCode" value={formData.currencyCode} />
-              )}
-
-              {isFieldShownInForm(fieldMap.type) ? (
-                <FormSelectType
-                  title={fieldMap.type.name}
-                  name="type"
-                  value={formData.type}
-                  onValueChange={(value) => setFormData((prev) => ({ ...prev, type: value }))}
-                  isRequired={fieldMap.type.isRequired}
-                />
-              ) : (
-                <input type="hidden" name="type" value={formData.type} />
-              )}
-
-              <NetAmountAfterGst
-                total={formData.total}
-                vat={(formData as Record<string, unknown>).vat as string | number}
-                vatRate={(formData as Record<string, unknown>).vat_rate as string | number}
-              />
-            </div>
-
-            {formData.total != 0 && formData.currencyCode && formData.currencyCode !== settings.default_currency && (
-              <ToolWindow
-                title={`Exchange rate on ${format(
-                  formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date(),
-                  "LLLL dd, yyyy"
-                )}`}
+            {accounts ? (
+              <OnBehalfFields
+                key={file.id}
+                {...accounts}
+                hideDepartmentSplit={splitMode === "line_items" && formData.items.length > 0}
+                onHomeDepartmentChange={(code) => setDefaultDepartmentCode(code || "")}
               >
-                <CurrencyConverterTool
-                  originalTotal={formData.total}
-                  originalCurrencyCode={formData.currencyCode}
-                  targetCurrencyCode={settings.default_currency}
-                  date={formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date()}
-                  onChange={(value) => setFormData((prev) => ({ ...prev, convertedTotal: value }))}
+                {({ ccUser, departmentSplit }) => (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {isFieldShownInForm(fieldMap.issuedAt) ? (
+                        <FormInput
+                          title={fieldMap.issuedAt.name}
+                          type="date"
+                          name="issuedAt"
+                          value={formData.issuedAt}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, issuedAt: e.target.value }))}
+                          isRequired={fieldMap.issuedAt.isRequired}
+                        />
+                      ) : (
+                        <input type="hidden" name="issuedAt" value={formData.issuedAt} />
+                      )}
+
+                      {isFieldShownInForm(fieldMap.merchant) ? (
+                        <FormInput
+                          title={fieldMap.merchant.name}
+                          name="merchant"
+                          value={formData.merchant}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, merchant: e.target.value }))}
+                          isRequired={fieldMap.merchant.isRequired}
+                        />
+                      ) : (
+                        <input type="hidden" name="merchant" value={formData.merchant} />
+                      )}
+
+                      {ccUser}
+                    </div>
+
+                    <FormInput
+                      title={fieldMap.name.name}
+                      name="name"
+                      value={formData.name}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
+                      isRequired={fieldMap.name.isRequired}
+                    />
+
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                      {isFieldShownInForm(fieldMap.currencyCode) ? (
+                        <FormSelectCurrency
+                          title={fieldMap.currencyCode.name}
+                          currencies={currencies}
+                          name="currencyCode"
+                          value={formData.currencyCode}
+                          onValueChange={(value) => setFormData((prev) => ({ ...prev, currencyCode: value }))}
+                          isRequired={fieldMap.currencyCode.isRequired}
+                        />
+                      ) : (
+                        <input type="hidden" name="currencyCode" value={formData.currencyCode} />
+                      )}
+
+                      <NetAmountAfterGst
+                        title="Net Amount"
+                        className="w-full"
+                        total={formData.total}
+                        vat={(formData as Record<string, unknown>).vat as string | number}
+                        vatRate={(formData as Record<string, unknown>).vat_rate as string | number}
+                      />
+
+                      {isFieldShownInForm(fieldMap.vat) ? (
+                        <FormInput
+                          title="GST"
+                          name="vat"
+                          type="number"
+                          step="0.01"
+                          value={String((formData as Record<string, unknown>).vat ?? "")}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, vat: e.target.value }))}
+                          isRequired={fieldMap.vat.isRequired}
+                        />
+                      ) : (
+                        <input
+                          type="hidden"
+                          name="vat"
+                          value={String((formData as Record<string, unknown>).vat ?? "")}
+                        />
+                      )}
+
+                      <FormInput
+                        title={fieldMap.total.name}
+                        name="total"
+                        type="number"
+                        step="0.01"
+                        value={formData.total || ""}
+                        onChange={(e) => {
+                          const newValue = parseFloat(e.target.value || "0")
+                          if (!isNaN(newValue)) {
+                            setFormData((prev) => ({ ...prev, total: newValue }))
+                          }
+                        }}
+                        isRequired={fieldMap.total.isRequired}
+                      />
+                    </div>
+
+                    {formData.total != 0 &&
+                      formData.currencyCode &&
+                      formData.currencyCode !== settings.default_currency && (
+                        <ToolWindow
+                          title={`Exchange rate on ${format(
+                            formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date(),
+                            "LLLL dd, yyyy"
+                          )}`}
+                        >
+                          <CurrencyConverterTool
+                            originalTotal={formData.total}
+                            originalCurrencyCode={formData.currencyCode}
+                            targetCurrencyCode={settings.default_currency}
+                            date={formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date()}
+                            onChange={(value) => setFormData((prev) => ({ ...prev, convertedTotal: value }))}
+                          />
+                          <input type="hidden" name="convertedCurrencyCode" value={settings.default_currency} />
+                        </ToolWindow>
+                      )}
+
+                    {isFieldShownInForm(fieldMap.note) ? (
+                      <FormInput
+                        title={fieldMap.note.name}
+                        name="note"
+                        value={formData.note}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, note: e.target.value }))}
+                        isRequired={fieldMap.note.isRequired}
+                      />
+                    ) : (
+                      <input type="hidden" name="note" value={formData.note} />
+                    )}
+
+                    {isFieldShownInForm(fieldMap.categoryCode) ? (
+                      <FormSelectCategory
+                        title={fieldMap.categoryCode.name}
+                        categories={categories}
+                        name="categoryCode"
+                        value={formData.categoryCode}
+                        onValueChange={(value) => setFormData((prev) => ({ ...prev, categoryCode: value }))}
+                        placeholder="Select GL Code"
+                        isRequired={fieldMap.categoryCode.isRequired}
+                      />
+                    ) : (
+                      <input type="hidden" name="categoryCode" value={formData.categoryCode} />
+                    )}
+
+                    {departmentSplit}
+
+                    {extraFields.map((field) =>
+                      isFieldShownInForm(field) ? (
+                        <FormInput
+                          key={field.code}
+                          type="text"
+                          title={field.name}
+                          name={field.code}
+                          value={String(formData[field.code as keyof typeof formData] ?? "")}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, [field.code]: e.target.value }))}
+                          isRequired={field.isRequired}
+                        />
+                      ) : (
+                        <input
+                          key={field.code}
+                          type="hidden"
+                          name={field.code}
+                          value={String(formData[field.code as keyof typeof formData] ?? "")}
+                        />
+                      )
+                    )}
+                  </>
+                )}
+              </OnBehalfFields>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {isFieldShownInForm(fieldMap.issuedAt) ? (
+                    <FormInput
+                      title={fieldMap.issuedAt.name}
+                      type="date"
+                      name="issuedAt"
+                      value={formData.issuedAt}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, issuedAt: e.target.value }))}
+                      isRequired={fieldMap.issuedAt.isRequired}
+                    />
+                  ) : (
+                    <input type="hidden" name="issuedAt" value={formData.issuedAt} />
+                  )}
+
+                  {isFieldShownInForm(fieldMap.merchant) ? (
+                    <FormInput
+                      title={fieldMap.merchant.name}
+                      name="merchant"
+                      value={formData.merchant}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, merchant: e.target.value }))}
+                      isRequired={fieldMap.merchant.isRequired}
+                    />
+                  ) : (
+                    <input type="hidden" name="merchant" value={formData.merchant} />
+                  )}
+                </div>
+
+                <FormInput
+                  title={fieldMap.name.name}
+                  name="name"
+                  value={formData.name}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
+                  isRequired={fieldMap.name.isRequired}
                 />
-                <input type="hidden" name="convertedCurrencyCode" value={settings.default_currency} />
-              </ToolWindow>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  {isFieldShownInForm(fieldMap.currencyCode) ? (
+                    <FormSelectCurrency
+                      title={fieldMap.currencyCode.name}
+                      currencies={currencies}
+                      name="currencyCode"
+                      value={formData.currencyCode}
+                      onValueChange={(value) => setFormData((prev) => ({ ...prev, currencyCode: value }))}
+                      isRequired={fieldMap.currencyCode.isRequired}
+                    />
+                  ) : (
+                    <input type="hidden" name="currencyCode" value={formData.currencyCode} />
+                  )}
+
+                  <NetAmountAfterGst
+                    title="Net Amount"
+                    className="w-full"
+                    total={formData.total}
+                    vat={(formData as Record<string, unknown>).vat as string | number}
+                    vatRate={(formData as Record<string, unknown>).vat_rate as string | number}
+                  />
+
+                  {isFieldShownInForm(fieldMap.vat) ? (
+                    <FormInput
+                      title="GST"
+                      name="vat"
+                      type="number"
+                      step="0.01"
+                      value={String((formData as Record<string, unknown>).vat ?? "")}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, vat: e.target.value }))}
+                      isRequired={fieldMap.vat.isRequired}
+                    />
+                  ) : (
+                    <input
+                      type="hidden"
+                      name="vat"
+                      value={String((formData as Record<string, unknown>).vat ?? "")}
+                    />
+                  )}
+
+                  <FormInput
+                    title={fieldMap.total.name}
+                    name="total"
+                    type="number"
+                    step="0.01"
+                    value={formData.total || ""}
+                    onChange={(e) => {
+                      const newValue = parseFloat(e.target.value || "0")
+                      if (!isNaN(newValue)) {
+                        setFormData((prev) => ({ ...prev, total: newValue }))
+                      }
+                    }}
+                    isRequired={fieldMap.total.isRequired}
+                  />
+                </div>
+
+                {formData.total != 0 &&
+                  formData.currencyCode &&
+                  formData.currencyCode !== settings.default_currency && (
+                    <ToolWindow
+                      title={`Exchange rate on ${format(
+                        formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date(),
+                        "LLLL dd, yyyy"
+                      )}`}
+                    >
+                      <CurrencyConverterTool
+                        originalTotal={formData.total}
+                        originalCurrencyCode={formData.currencyCode}
+                        targetCurrencyCode={settings.default_currency}
+                        date={formData.issuedAt ? new Date(formData.issuedAt + "T00:00:00") : new Date()}
+                        onChange={(value) => setFormData((prev) => ({ ...prev, convertedTotal: value }))}
+                      />
+                      <input type="hidden" name="convertedCurrencyCode" value={settings.default_currency} />
+                    </ToolWindow>
+                  )}
+
+                {isFieldShownInForm(fieldMap.note) ? (
+                  <FormInput
+                    title={fieldMap.note.name}
+                    name="note"
+                    value={formData.note}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, note: e.target.value }))}
+                    isRequired={fieldMap.note.isRequired}
+                  />
+                ) : (
+                  <input type="hidden" name="note" value={formData.note} />
+                )}
+
+                {isFieldShownInForm(fieldMap.categoryCode) ? (
+                  picker ? (
+                    <GlDepartmentPicker
+                      picker={picker}
+                      initialCode={formData.categoryCode}
+                      title="GL Code"
+                      hideDepartmentSplit={splitMode === "line_items" && formData.items.length > 0}
+                    />
+                  ) : (
+                    <FormSelectCategory
+                      title={fieldMap.categoryCode.name}
+                      categories={categories}
+                      name="categoryCode"
+                      value={formData.categoryCode}
+                      onValueChange={(value) => setFormData((prev) => ({ ...prev, categoryCode: value }))}
+                      placeholder="Select GL Code"
+                      isRequired={fieldMap.categoryCode.isRequired}
+                    />
+                  )
+                ) : (
+                  <input type="hidden" name="categoryCode" value={formData.categoryCode} />
+                )}
+
+                {extraFields.map((field) =>
+                  isFieldShownInForm(field) ? (
+                    <FormInput
+                      key={field.code}
+                      type="text"
+                      title={field.name}
+                      name={field.code}
+                      value={String(formData[field.code as keyof typeof formData] ?? "")}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, [field.code]: e.target.value }))}
+                      isRequired={field.isRequired}
+                    />
+                  ) : (
+                    <input
+                      key={field.code}
+                      type="hidden"
+                      name={field.code}
+                      value={String(formData[field.code as keyof typeof formData] ?? "")}
+                    />
+                  )
+                )}
+              </>
             )}
-
-        <div className="flex flex-row gap-4">
-          {isFieldShownInForm(fieldMap.categoryCode) ? (
-            picker ? (
-              <div className="flex-1">
-                <GlDepartmentPicker
-                  picker={picker}
-                  initialCode={formData.categoryCode}
-                  title="GL Code"
-                  hideDepartmentSplit={splitMode === "line_items" && formData.items.length > 0}
-                />
-              </div>
-            ) : (
-              <FormSelectCategory
-                title={fieldMap.categoryCode.name}
-                categories={categories}
-                name="categoryCode"
-                value={formData.categoryCode}
-                onValueChange={(value) => setFormData((prev) => ({ ...prev, categoryCode: value }))}
-                placeholder="Select GL Code"
-                isRequired={fieldMap.categoryCode.isRequired}
-              />
-            )
-          ) : (
-            <input type="hidden" name="categoryCode" value={formData.categoryCode} />
-          )}
-
-          {projects.length > 0 &&
-            (isFieldShownInForm(fieldMap.projectCode) ? (
-              <FormSelectProject
-                title={fieldMap.projectCode.name}
-                projects={projects}
-                name="projectCode"
-                value={formData.projectCode}
-                onValueChange={(value) => setFormData((prev) => ({ ...prev, projectCode: value }))}
-                placeholder="Select Project"
-                isRequired={fieldMap.projectCode.isRequired}
-              />
-            ) : (
-              <input type="hidden" name="projectCode" value={formData.projectCode} />
-            ))}
-        </div>
-
-        {accounts && (
-          <OnBehalfFields
-            key={file.id}
-            {...accounts}
-            hideDepartmentSplit={splitMode === "line_items" && formData.items.length > 0}
-            onHomeDepartmentChange={(code) => setDefaultDepartmentCode(code || "")}
-          />
-        )}
-
-        {isFieldShownInForm(fieldMap.note) ? (
-          <FormInput
-            title={fieldMap.note.name}
-            name="note"
-            value={formData.note}
-            onChange={(e) => setFormData((prev) => ({ ...prev, note: e.target.value }))}
-            isRequired={fieldMap.note.isRequired}
-          />
-        ) : (
-          <input type="hidden" name="note" value={formData.note} />
-        )}
-
-        {extraFields.map((field) =>
-          isFieldShownInForm(field) ? (
-            <FormInput
-              key={field.code}
-              type="text"
-              title={field.name}
-              name={field.code}
-              value={String(formData[field.code as keyof typeof formData] ?? "")}
-              onChange={(e) => setFormData((prev) => ({ ...prev, [field.code]: e.target.value }))}
-              isRequired={field.isRequired}
-            />
-          ) : (
-            <input
-              key={field.code}
-              type="hidden"
-              name={field.code}
-              value={String(formData[field.code as keyof typeof formData] ?? "")}
-            />
-          )
-        )}
           </div>
         </div>
 

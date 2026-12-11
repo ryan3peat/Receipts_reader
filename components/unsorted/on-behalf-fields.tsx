@@ -3,7 +3,7 @@
 import { ChargeTo } from "@/components/transactions/gl-department-picker"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { equalSplits } from "@/lib/gl-resolve"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 
 const NO_CC_USER = "none"
 
@@ -16,9 +16,15 @@ export type OnBehalfChoices = {
   defaultCcUserId: string | null
 }
 
+type OnBehalfParts = {
+  ccUser: ReactNode
+  departmentSplit: ReactNode | null
+}
+
 /**
  * Accounts only. Confirms whose expense this is (the CC user) and which departments carry the cost.
  * Choosing a person starts the split on their own department.
+ * Use the render prop to place "On behalf of" and department split in different layout slots.
  */
 export function OnBehalfFields({
   people,
@@ -27,9 +33,11 @@ export function OnBehalfFields({
   defaultCcUserId,
   hideDepartmentSplit = false,
   onHomeDepartmentChange,
+  children,
 }: OnBehalfChoices & {
   hideDepartmentSplit?: boolean
   onHomeDepartmentChange?: (code: string | undefined) => void
+  children: (parts: OnBehalfParts) => ReactNode
 }) {
   const homeOf = (personId: string) => (personId ? (homeByPerson[personId] ?? undefined) : undefined)
   const startHome = homeOf(defaultCcUserId ?? "")
@@ -57,44 +65,47 @@ export function OnBehalfFields({
   const unchanged = checked.length === 0 || (checked.length === 1 && checked[0] === home)
   const splits = checked.map((code) => ({ code, percent: percents[code] ?? 0 }))
 
-  return (
-    <div className="space-y-4 rounded-md border bg-background/60 p-4">
-      <div className="space-y-1.5">
-        <label className="text-sm font-medium">On behalf of</label>
-        <input type="hidden" name="ccUserId" value={ccUserId} />
-        <Select
-          value={ccUserId || NO_CC_USER}
-          onValueChange={(value) => chooseCcUser(value === NO_CC_USER ? "" : value)}
-        >
-          <SelectTrigger className="h-10 bg-background">
-            <SelectValue placeholder="Not assigned" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={NO_CC_USER}>Not assigned</SelectItem>
-            {people.map((person) => (
-              <SelectItem key={person.id} value={person.id}>
-                {person.name || person.email}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-xs text-muted-foreground">The person this expense belongs to. Check it before you save.</p>
-      </div>
-
-      {!hideDepartmentSplit && (
-        <ChargeTo
-          departments={departments}
-          homeCode={home}
-          homeLabel="their department"
-          allowEmpty
-          emptyHint="Not split. The CC user's own department is used when exported."
-          checked={checked}
-          percents={percents}
-          onDepartments={setDepartments}
-          onPercents={setPercents}
-        />
-      )}
-      <input type="hidden" name="departmentSplits" value={unchanged ? "" : JSON.stringify(splits)} />
+  const ccUser = (
+    <div className="flex flex-col gap-1">
+      <span className="text-sm font-medium">On behalf of</span>
+      <Select
+        value={ccUserId || NO_CC_USER}
+        onValueChange={(value) => chooseCcUser(value === NO_CC_USER ? "" : value)}
+      >
+        <SelectTrigger className="h-10 bg-background">
+          <SelectValue placeholder="Not assigned" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NO_CC_USER}>Not assigned</SelectItem>
+          {people.map((person) => (
+            <SelectItem key={person.id} value={person.id}>
+              {person.name || person.email}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
+  )
+
+  const departmentSplit = hideDepartmentSplit ? null : (
+    <ChargeTo
+      departments={departments}
+      homeCode={home}
+      homeLabel="their department"
+      allowEmpty
+      emptyHint="Not split. The CC user's own department is used when exported."
+      checked={checked}
+      percents={percents}
+      onDepartments={setDepartments}
+      onPercents={setPercents}
+    />
+  )
+
+  return (
+    <>
+      {children({ ccUser, departmentSplit })}
+      <input type="hidden" name="ccUserId" value={ccUserId} />
+      <input type="hidden" name="departmentSplits" value={unchanged ? "" : JSON.stringify(splits)} />
+    </>
   )
 }
