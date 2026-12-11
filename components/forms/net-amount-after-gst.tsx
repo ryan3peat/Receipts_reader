@@ -4,7 +4,7 @@ import { netAmountAfterGstCents } from "@/lib/sap"
 import { FormInput } from "@/components/forms/simple"
 import { cn } from "@/lib/utils"
 
-/** Read-only total minus GST, matching the SAP export "Amount after GST" column. */
+/** Read-only total minus GST, matching the SAP export "Net Amount" column. */
 export function NetAmountAfterGst({
   total,
   vat,

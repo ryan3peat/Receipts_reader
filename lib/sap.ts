@@ -75,7 +75,7 @@ export function moneyCents(extra: unknown, key: string): number {
   return Math.round(value * 100)
 }
 
-/** Total minus GST, in cents. Matches the form field and the SAP "Amount after GST" column. */
+/** Total minus GST, in cents. Matches the form field and the SAP "Net Amount" column. */
 export function netAmountAfterGstCents(totalCents: number | null | undefined, extra: unknown): number {
   const total = totalCents ?? 0
   return total - resolveVatCents(total, extra)
@@ -125,7 +125,7 @@ export type FbtSplitLine = GstLine & { glCode: "2210" | "2211" }
 /**
  * Split entertainment spend for FBT filing: 50% to 2210 (P2, no GST claimed),
  * remaining 50% to 2211 with half the receipt GST (P1 / P2 as needed).
- * Amounts are ex-GST for P1 and gross for P2, matching gstLines / SAP "Amount after GST".
+ * Amounts are ex-GST for P1 and gross for P2, matching gstLines / SAP "Net Amount".
  *
  * The deductible half reconstructs taxable ex-GST as GST×10 so a GST-free
  * component survives (gstLines would otherwise collapse near-1/11 halves to one P1).
