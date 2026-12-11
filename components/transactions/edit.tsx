@@ -12,9 +12,11 @@ import { FormSelectProject } from "@/components/forms/select-project"
 import { FormSelectType } from "@/components/forms/select-type"
 import { NetAmountAfterGst } from "@/components/forms/net-amount-after-gst"
 import { FormInput, FormTextarea } from "@/components/forms/simple"
+import { TransactionStatusSelect } from "@/components/transactions/status-select"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { isFieldShownInForm } from "@/lib/field-validation"
+import { totalAfterManualGst } from "@/lib/gst-total"
 import type { DepartmentSplit } from "@/lib/gl-resolve"
 import type { GlOption, GlPicker } from "@/lib/gl-options"
 import {
@@ -64,7 +66,8 @@ export default function TransactionEditForm({
   const [saveState, saveAction, isSaving] = useActionState(saveTransactionAction, null)
 
   const allExtraFields = fields.filter((field) => field.isExtra)
-  const extraFields = allExtraFields.filter((field) => field.code !== "documentKind")
+  // GST amount is edited in the financials row; keep other extras (e.g. GST rate) below.
+  const extraFields = allExtraFields.filter((field) => field.code !== "documentKind" && field.code !== "vat")
   const [formData, setFormData] = useState(() => {
     const extras = allExtraFields.reduce(
       (acc, field) => {
@@ -180,7 +183,7 @@ export default function TransactionEditForm({
         <input type="hidden" name="description" value={formData.description} />
       )}
 
-      <div className="flex flex-row gap-4">
+      <div className="flex flex-row flex-wrap gap-4">
         <FormInput
           title={fieldMap.total.name}
           type="number"
@@ -194,6 +197,43 @@ export default function TransactionEditForm({
           className="w-32"
           isRequired={fieldMap.total.isRequired}
         />
+
+        <NetAmountAfterGst
+          title="Net Amount"
+          total={formData.total}
+          vat={(formData as Record<string, unknown>).vat as string | number}
+          vatRate={(formData as Record<string, unknown>).vat_rate as string | number}
+        />
+
+        {isFieldShownInForm(fieldMap.vat) ? (
+          <FormInput
+            title="GST"
+            name="vat"
+            type="number"
+            step="0.01"
+            value={String((formData as Record<string, unknown>).vat ?? "")}
+            onChange={(e) => {
+              const nextVat = e.target.value
+              setFormData((prev) => {
+                const prevRecord = prev as Record<string, unknown>
+                return {
+                  ...prev,
+                  vat: nextVat,
+                  total: totalAfterManualGst(
+                    prev.total,
+                    prevRecord.vat as string | number,
+                    prevRecord.vat_rate as string | number,
+                    nextVat
+                  ),
+                }
+              })
+            }}
+            className="w-32"
+            isRequired={fieldMap.vat.isRequired}
+          />
+        ) : (
+          <input type="hidden" name="vat" value={String((formData as Record<string, unknown>).vat ?? "")} />
+        )}
 
         {isFieldShownInForm(fieldMap.currencyCode) ? (
           <FormSelectCurrency
@@ -220,15 +260,9 @@ export default function TransactionEditForm({
         ) : (
           <input type="hidden" name="type" value={formData.type} />
         )}
-
-        <NetAmountAfterGst
-          total={formData.total}
-          vat={(formData as Record<string, unknown>).vat as string | number}
-          vatRate={(formData as Record<string, unknown>).vat_rate as string | number}
-        />
       </div>
 
-      <div className="flex flex-row flex-grow gap-4">
+      <div className="flex flex-row flex-wrap flex-grow gap-4">
         {isFieldShownInForm(fieldMap.issuedAt) ? (
           <FormInput
             title={fieldMap.issuedAt.name}
@@ -239,6 +273,20 @@ export default function TransactionEditForm({
           />
         ) : (
           <input type="hidden" name="issuedAt" value={formData.issuedAt} />
+        )}
+        <FormInput
+          title="Upload Date"
+          type="date"
+          value={transaction.createdAt ? transaction.createdAt.toISOString().slice(0, 10) : ""}
+          readOnly
+          tabIndex={-1}
+          className="bg-muted"
+        />
+        {isAccounts && (
+          <div className="flex flex-col gap-1">
+            <label className="text-sm font-medium">Status</label>
+            <TransactionStatusSelect transactionId={transaction.id} status={transaction.status} />
+          </div>
         )}
         {formData.currencyCode !== settings.default_currency || formData.convertedTotal !== 0 ? (
           <>

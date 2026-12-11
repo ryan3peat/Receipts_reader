@@ -86,6 +86,8 @@ export async function GET(request: Request) {
           let value
           if (field.code === "netAmountAfterGst") {
             value = netAmountAfterGstCents(transaction.total, transaction.extra)
+          } else if (field.code === "uploadedAt") {
+            value = transaction.createdAt
           } else if (field.isExtra) {
             value = transaction.extra?.[field.code as keyof typeof transaction.extra] ?? ""
           } else {

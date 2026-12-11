@@ -130,7 +130,9 @@ export const getTransactions = cache(
       if (filters.ordering) {
         const isDesc = filters.ordering.startsWith("-")
         const field = isDesc ? filters.ordering.slice(1) : filters.ordering
-        orderBy = { [field]: isDesc ? "desc" : "asc" }
+        // Upload Date is a computed column backed by createdAt.
+        const orderField = field === "uploadedAt" ? "createdAt" : field
+        orderBy = { [orderField]: isDesc ? "desc" : "asc" }
       }
     }
 

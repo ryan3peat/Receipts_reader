@@ -3,8 +3,9 @@
 import { BulkActionsMenu } from "@/components/transactions/bulk-actions"
 import { DocumentKindTag } from "@/components/transactions/document-kind-tag"
 import { TransactionsPendingSurface, useTransactionsPush } from "@/components/transactions/nav-pending"
-import { StatusBadge } from "@/components/transactions/status-badge"
+import { TransactionStatusSelect } from "@/components/transactions/status-select"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { netAmountAfterGstCents } from "@/lib/sap"
@@ -14,7 +15,7 @@ import { cn, formatCurrency } from "@/lib/utils"
 import { Category, Field, Project, Transaction } from "@/prisma/client"
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core"
 import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable"
-import { ArrowDownIcon, ArrowUpIcon, File } from "lucide-react"
+import { ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, File } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
 
@@ -56,12 +57,20 @@ export const standardFieldRenderers: Record<string, FieldRenderer> = {
     sortable: true,
   },
   issuedAt: {
-    name: "Date",
+    name: "Transaction Date",
     code: "issuedAt",
     classes: "min-w-[100px]",
     sortable: true,
     formatValue: (transaction: Transaction) =>
       transaction.issuedAt ? transaction.issuedAt.toISOString().slice(0, 10) : "",
+  },
+  uploadedAt: {
+    name: "Upload Date",
+    code: "uploadedAt",
+    classes: "min-w-[100px]",
+    sortable: true,
+    formatValue: (transaction: Transaction) =>
+      transaction.createdAt ? transaction.createdAt.toISOString().slice(0, 10) : "",
   },
   projectCode: {
     name: "Project",
@@ -296,6 +305,9 @@ export function TransactionList({
   const router = useRouter()
   const push = useTransactionsPush()
   const searchParams = useSearchParams()
+  const tableScrollRef = useRef<HTMLDivElement>(null)
+  const [canScrollLeft, setCanScrollLeft] = useState(false)
+  const [canScrollRight, setCanScrollRight] = useState(false)
 
   const [sorting, setSorting] = useState<{ field: string | null; direction: "asc" | "desc" | null }>(() => {
     const ordering = searchParams.get("ordering")
@@ -343,6 +355,32 @@ export function TransactionList({
     // Columns without a saved place, such as newly shown ones, go after the placed ones in their usual order.
     return [...placed, ...visibleFields.filter((field) => byCode.has(field.code))]
   }, [visibleFields, columnOrder])
+
+  const updateHorizontalScrollState = () => {
+    const el = tableScrollRef.current
+    if (!el) return
+    setCanScrollLeft(el.scrollLeft > 2)
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2)
+  }
+
+  useEffect(() => {
+    const el = tableScrollRef.current
+    if (!el) return
+    updateHorizontalScrollState()
+    el.addEventListener("scroll", updateHorizontalScrollState, { passive: true })
+    const resizeObserver = new ResizeObserver(updateHorizontalScrollState)
+    resizeObserver.observe(el)
+    return () => {
+      el.removeEventListener("scroll", updateHorizontalScrollState)
+      resizeObserver.disconnect()
+    }
+  }, [transactions, orderedFields.length, showStatus])
+
+  const scrollHorizontally = (direction: "left" | "right") => {
+    const el = tableScrollRef.current
+    if (!el) return
+    el.scrollBy({ left: direction === "left" ? -280 : 280, behavior: "smooth" })
+  }
 
   const handleDragEnd = (event: DragEndEvent) => {
     // The release can also register as a click on a header, which must not change the sorting.
@@ -435,7 +473,7 @@ export function TransactionList({
   }
 
   return (
-    <TransactionsPendingSurface className="rounded-md border">
+    <TransactionsPendingSurface className="relative rounded-md border">
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -449,7 +487,10 @@ export function TransactionList({
           }, 0)
         }}
       >
-        <Table>
+        <Table
+          containerRef={tableScrollRef}
+          containerClassName="max-h-[min(70vh,calc(100vh-14rem))]"
+        >
           <TableHeader>
             <TableRow>
               <TableHead className="min-w-[30px] select-none">
@@ -500,8 +541,8 @@ export function TransactionList({
                   />
                 </TableCell>
                 {showStatus && (
-                  <TableCell>
-                    <StatusBadge status={transaction.status} />
+                  <TableCell onClick={(e) => e.stopPropagation()}>
+                    <TransactionStatusSelect transactionId={transaction.id} status={transaction.status} />
                   </TableCell>
                 )}
                 {orderedFields.map((field) => (
@@ -525,6 +566,34 @@ export function TransactionList({
           </TableFooter>
         </Table>
       </DndContext>
+
+      {(canScrollLeft || canScrollRight) && (
+        <div className="pointer-events-none absolute bottom-3 right-3 z-40 flex gap-2">
+          <Button
+            type="button"
+            size="icon"
+            variant="secondary"
+            className="pointer-events-auto h-9 w-9 rounded-full border bg-background/95 shadow-md"
+            disabled={!canScrollLeft}
+            onClick={() => scrollHorizontally("left")}
+            aria-label="Scroll table left"
+          >
+            <ArrowLeftIcon className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            size="icon"
+            variant="secondary"
+            className="pointer-events-auto h-9 w-9 rounded-full border bg-background/95 shadow-md"
+            disabled={!canScrollRight}
+            onClick={() => scrollHorizontally("right")}
+            aria-label="Scroll table right"
+          >
+            <ArrowRightIcon className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
+
       {selectedIds.length > 0 && (
         <BulkActionsMenu
           selectedIds={selectedIds}
