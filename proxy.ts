@@ -27,5 +27,6 @@ export const config = {
     "/files/:path*",
     "/dashboard/:path*",
     "/employees/:path*",
+    "/apps/:path*",
   ],
 }

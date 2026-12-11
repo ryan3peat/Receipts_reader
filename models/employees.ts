@@ -17,15 +17,22 @@ export async function getEmployeeSummaries(userId: string, period: EmployeePerio
     }
   }
 
-  const [members, transactions, pendingFiles, fields] = await Promise.all([
+  const [members, rows, pendingFiles, fields] = await Promise.all([
     listMembers(),
-    prisma.transaction.findMany({ where }),
+    // The text read from each receipt is by far the largest column, and the summary rarely needs it.
+    prisma.transaction.findMany({ where, omit: { text: true } }),
     prisma.file.findMany({
       where: { userId, isReviewed: false },
       select: { submittedById: true, createdAt: true },
     }),
     getFields(userId),
   ])
+
+  // Only when Extracted Text has been made a required field does the incomplete count depend on it.
+  const needsText = fields.some((field) => field.code === "text" && field.isRequired && !field.isExtra)
+  const texts = needsText ? await prisma.transaction.findMany({ where, select: { id: true, text: true } }) : []
+  const textById = new Map(texts.map((row) => [row.id, row.text]))
+  const transactions = rows.map((row) => ({ ...row, text: textById.get(row.id) ?? null }))
 
   return summarizeEmployees(members, transactions, pendingFiles, fields)
 }

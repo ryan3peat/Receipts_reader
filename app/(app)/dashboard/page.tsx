@@ -20,21 +20,26 @@ export const metadata: Metadata = {
   description: config.app.description,
 }
 
+// Matching a statement against receipts is the slowest read on this page, so it arrives after the rest.
+// The page works out who is signed in before rendering this, and passes in only their own ids.
+async function OwnMissingReceipts({ companyId, employeeId }: { companyId: string; employeeId: string }) {
+  const missing = await latestMissingForEmployee(companyId, employeeId)
+  return <MissingReceipts lines={missing.lines} periodLabel={missing.periodLabel} />
+}
+
 export default async function Dashboard({ searchParams }: { searchParams: Promise<TransactionFilters> }) {
   const filters = await searchParams
   const [user, actor] = await Promise.all([getCurrentUser(), getActor()])
   const showOwnMissing = actor.effectiveRole === "cardholder" || actor.user.id !== actor.companyUser.id
-  const [unsortedFiles, settings, missing] = await Promise.all([
-    getUnsortedFiles(user.id),
-    getSettings(user.id),
-    showOwnMissing
-      ? latestMissingForEmployee(user.id, actor.user.id)
-      : Promise.resolve({ periodLabel: null, lines: [] }),
-  ])
+  const [unsortedFiles, settings] = await Promise.all([getUnsortedFiles(user.id), getSettings(user.id)])
 
   return (
     <div className="flex flex-col gap-5 p-5 w-full max-w-7xl self-center">
-      <MissingReceipts lines={missing.lines} periodLabel={missing.periodLabel} />
+      {showOwnMissing && (
+        <Suspense fallback={null}>
+          <OwnMissingReceipts companyId={user.id} employeeId={actor.user.id} />
+        </Suspense>
+      )}
       {settings.is_welcome_message_hidden !== "true" && <WelcomeWidget />}
 
       <DashboardDropZoneWidget />
