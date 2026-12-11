@@ -10,7 +10,7 @@ import { EXPORT_AND_IMPORT_FIELD_MAP, ExportFields, ExportFilters } from "@/mode
 import { OWNER_FIELD_CODES } from "@/models/defaults-data"
 import { getFields } from "@/models/fields"
 import { readStoredFile } from "@/lib/file-bytes"
-import { getFilesByTransactionId } from "@/models/files"
+import { prisma } from "@/lib/db"
 import { updateProgress } from "@/models/progress"
 import { getTransactions } from "@/models/transactions"
 import { format } from "@fast-csv/format"
@@ -20,8 +20,12 @@ import { Readable } from "stream"
 
 const TRANSACTIONS_CHUNK_SIZE = 300
 const FILES_CHUNK_SIZE = 50
-const PROGRESS_UPDATE_INTERVAL_MS = 2000 // 2 seconds
+const PROGRESS_UPDATE_INTERVAL_MS = 1000
 const EXPORT_FILE_PATH_SEPARATOR = ";"
+
+function fileIdsForTransaction(transaction: { files: unknown }): string[] {
+  return Array.isArray(transaction.files) ? transaction.files.filter((id): id is string => typeof id === "string") : []
+}
 
 export async function GET(request: Request) {
   const gate = await requireAccounts()
@@ -46,37 +50,52 @@ export async function GET(request: Request) {
     const includeFilePaths = includeAttachments && fieldKeys.includes("files")
     const exportKeys = [...fieldKeys, "ccUser", "submittedBy"]
 
-    // Create a transform stream for CSV generation
-    const csvStream = format({ headers: exportKeys, writeBOM: true, writeHeaders: false })
+    // Load every attached file once up front instead of querying per transaction three times.
+    const allFileIds = [
+      ...new Set(transactions.flatMap((transaction) => fileIdsForTransaction(transaction))),
+    ]
+    const filesById = new Map(
+      allFileIds.length === 0
+        ? []
+        : (
+            await prisma.file.findMany({
+              where: { userId: user.id, id: { in: allFileIds } },
+            })
+          ).map((file) => [file.id, file] as const)
+    )
 
-    // Custom CSV headers
+    if (progressId) {
+      await updateProgress(user.id, progressId, {
+        total: includeAttachments ? Math.max(allFileIds.length, 1) : Math.max(transactions.length, 1),
+        current: 0,
+      })
+    }
+
+    const csvStream = format({ headers: exportKeys, writeBOM: true, writeHeaders: false })
     const headers = fieldKeys.map((field) => existingFields.find((f) => f.code === field)?.name ?? "UNKNOWN")
     headers.push("CC User", "Submitted by")
     csvStream.write(headers)
 
-    // Process transactions in chunks to avoid memory issues
+    let lastProgressUpdate = Date.now()
     for (let i = 0; i < transactions.length; i += TRANSACTIONS_CHUNK_SIZE) {
       const chunk = transactions.slice(i, i + TRANSACTIONS_CHUNK_SIZE)
-      console.log(
-        `Processing transactions ${i + 1}-${Math.min(i + TRANSACTIONS_CHUNK_SIZE, transactions.length)} of ${transactions.length}`
-      )
 
-      for (const transaction of chunk) {
+      for (const [offset, transaction] of chunk.entries()) {
         const row: Record<string, unknown> = {}
-        const transactionFiles = includeFilePaths ? await getFilesByTransactionId(transaction.id, user.id) : []
+        const transactionFileIds = fileIdsForTransaction(transaction)
+        const transactionFiles = transactionFileIds
+          .map((id) => filesById.get(id))
+          .filter((file): file is NonNullable<typeof file> => Boolean(file))
 
         for (const field of existingFields) {
           if (OWNER_FIELD_CODES.has(field.code)) continue
           if (field.code === "files") {
             if (includeFilePaths) {
-              const paths: string[] = []
-              for (const file of transactionFiles) {
-                const stored = await readStoredFile(user, file)
-                if (stored) {
-                  paths.push(getTransactionExportFilePath(transaction, file, transactionFiles.length))
-                }
-              }
-              row.files = paths.join(EXPORT_FILE_PATH_SEPARATOR)
+              row.files = transactionFiles
+                .map((file) => getTransactionExportFilePath(transaction, file, transactionFiles.length))
+                .join(EXPORT_FILE_PATH_SEPARATOR)
+            } else if (fieldKeys.includes("files")) {
+              row.files = String(transactionFiles.length)
             } else {
               row.files = ""
             }
@@ -104,11 +123,26 @@ export async function GET(request: Request) {
         row.ccUser = submitterNames.get(transaction.ccUserId || "") || ""
         row.submittedBy = submitterNames.get(transaction.submittedById || "") || ""
         csvStream.write(row)
+
+        if (!includeAttachments && progressId) {
+          const current = i + offset + 1
+          const now = Date.now()
+          if (now - lastProgressUpdate >= PROGRESS_UPDATE_INTERVAL_MS || current === transactions.length) {
+            await updateProgress(user.id, progressId, { current })
+            lastProgressUpdate = now
+          }
+        }
       }
     }
     csvStream.end()
 
     if (!includeAttachments) {
+      if (progressId) {
+        await updateProgress(user.id, progressId, {
+          current: Math.max(transactions.length, 1),
+          total: Math.max(transactions.length, 1),
+        })
+      }
       const stream = Readable.from(csvStream)
       return new NextResponse(stream as unknown as BodyInit, {
         headers: {
@@ -118,10 +152,7 @@ export async function GET(request: Request) {
       })
     }
 
-    // For ZIP files, we'll use a more memory-efficient approach
     const zip = new JSZip()
-
-    // Add CSV to zip
     const csvContent = await new Promise<string>((resolve) => {
       let content = ""
       csvStream.on("data", (chunk) => {
@@ -131,77 +162,57 @@ export async function GET(request: Request) {
     })
     zip.file("transactions.csv", csvContent)
 
-    // Process files in chunks
     const filesFolder = zip.folder("files")
     if (!filesFolder) {
       throw new Error("Failed to create zip folder")
     }
 
     let totalFilesProcessed = 0
-    let totalFilesToProcess = 0
-    let lastProgressUpdate = Date.now()
-
-    // First count total files to process
-    for (const transaction of transactions) {
-      const transactionFiles = await getFilesByTransactionId(transaction.id, user.id)
-      totalFilesToProcess += transactionFiles.length
-    }
-
-    // Update progress with total files if progressId is provided
-    if (progressId) {
-      await updateProgress(user.id, progressId, { total: totalFilesToProcess })
-    }
-
-    console.log(`Starting to process ${totalFilesToProcess} files in total`)
+    const totalFilesToProcess = allFileIds.length
+    lastProgressUpdate = Date.now()
 
     for (let i = 0; i < transactions.length; i += FILES_CHUNK_SIZE) {
       const chunk = transactions.slice(i, i + FILES_CHUNK_SIZE)
-      console.log(
-        `Processing files for transactions ${i + 1}-${Math.min(i + FILES_CHUNK_SIZE, transactions.length)} of ${transactions.length}`
-      )
 
       for (const transaction of chunk) {
-        const transactionFiles = await getFilesByTransactionId(transaction.id, user.id)
+        const transactionFileIds = fileIdsForTransaction(transaction)
+        const transactionFiles = transactionFileIds
+          .map((id) => filesById.get(id))
+          .filter((file): file is NonNullable<typeof file> => Boolean(file))
+        if (transactionFiles.length === 0) continue
 
-        const transactionFolder = filesFolder.folder(getTransactionExportRelativeFolder(transaction, transactionFiles.length))
-
+        const transactionFolder = filesFolder.folder(
+          getTransactionExportRelativeFolder(transaction, transactionFiles.length)
+        )
         if (!transactionFolder) continue
 
         for (const file of transactionFiles) {
           const fileData = await readStoredFile(user, file)
-          if (fileData) {
-            console.log(
-              `Processing file ${++totalFilesProcessed}/${totalFilesToProcess}: ${file.filename} for transaction ${transaction.id}`
-            )
-            transactionFolder.file(getTransactionExportFileName(transaction, file), fileData)
+          if (!fileData) continue
 
-            // Update progress every PROGRESS_UPDATE_INTERVAL_MS milliseconds
-            const now = Date.now()
-            if (progressId && now - lastProgressUpdate >= PROGRESS_UPDATE_INTERVAL_MS) {
-              await updateProgress(user.id, progressId, { current: totalFilesProcessed })
-              lastProgressUpdate = now
-            }
-          } else {
-            console.log(`Skipping missing file: ${file.filename} for transaction ${transaction.id}`)
+          totalFilesProcessed += 1
+          transactionFolder.file(getTransactionExportFileName(transaction, file), fileData)
+
+          const now = Date.now()
+          if (progressId && (now - lastProgressUpdate >= PROGRESS_UPDATE_INTERVAL_MS || totalFilesProcessed === totalFilesToProcess)) {
+            await updateProgress(user.id, progressId, { current: totalFilesProcessed })
+            lastProgressUpdate = now
           }
         }
       }
     }
 
-    // Final progress update
     if (progressId) {
-      await updateProgress(user.id, progressId, { current: totalFilesToProcess })
+      await updateProgress(user.id, progressId, {
+        current: Math.max(totalFilesToProcess, 1),
+        total: Math.max(totalFilesToProcess, 1),
+      })
     }
 
-    console.log(`Finished processing all ${totalFilesProcessed} files`)
-
-    // Generate zip with progress tracking
+    // Receipts are usually already compressed; STORE is much faster than DEFLATE.
     const zipContent = await zip.generateAsync({
       type: "uint8array",
-      compression: "DEFLATE",
-      compressionOptions: {
-        level: 6,
-      },
+      compression: "STORE",
     })
 
     return new NextResponse(zipContent as BodyInit, {

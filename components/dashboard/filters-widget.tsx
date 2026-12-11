@@ -7,7 +7,7 @@ import { format } from "date-fns"
 
 export function FiltersWidget({
   defaultFilters,
-  defaultRange = "last-12-months",
+  defaultRange = "this-year",
 }: {
   defaultFilters: TransactionFilters
   defaultRange?: string
@@ -17,8 +17,8 @@ export function FiltersWidget({
   return (
     <DateRangePicker
       defaultDate={{
-        from: filters?.dateFrom ? new Date(filters.dateFrom) : undefined,
-        to: filters?.dateTo ? new Date(filters.dateTo) : undefined,
+        from: filters?.dateFrom ? new Date(`${filters.dateFrom}T12:00:00`) : undefined,
+        to: filters?.dateTo ? new Date(`${filters.dateTo}T12:00:00`) : undefined,
       }}
       defaultRange={defaultRange}
       onChange={(date) => {

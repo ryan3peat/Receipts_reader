@@ -1,14 +1,108 @@
 "use client"
 
-import { format, startOfMonth, startOfQuarter, subMonths, subWeeks } from "date-fns"
-import { CalendarIcon } from "lucide-react"
-import { useEffect, useState } from "react"
-import { DateRange } from "react-day-picker"
+import {
+  endOfMonth,
+  endOfQuarter,
+  endOfYear,
+  format,
+  isSameDay,
+  parse,
+  startOfMonth,
+  startOfQuarter,
+  startOfYear,
+  subMonths,
+  subQuarters,
+} from "date-fns"
+import { useMemo, useState } from "react"
+import type { DateRange } from "react-day-picker"
 
-import { Button } from "@/components/ui/button"
-import { Calendar } from "@/components/ui/calendar"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { cn } from "@/lib/utils"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+
+export type DateRangePresetCode =
+  | "current-month"
+  | "last-month"
+  | "last-quarter"
+  | "this-quarter"
+  | "this-year"
+  | "all-time"
+
+type Preset = {
+  code: DateRangePresetCode
+  label: string
+  range: () => DateRange
+}
+
+const PRESETS: Preset[] = [
+  {
+    code: "current-month",
+    label: "Current Month",
+    range: () => {
+      const now = new Date()
+      return { from: startOfMonth(now), to: endOfMonth(now) }
+    },
+  },
+  {
+    code: "last-month",
+    label: "Last Month",
+    range: () => {
+      const month = subMonths(new Date(), 1)
+      return { from: startOfMonth(month), to: endOfMonth(month) }
+    },
+  },
+  {
+    code: "last-quarter",
+    label: "Last Quarter",
+    range: () => {
+      const quarter = subQuarters(new Date(), 1)
+      return { from: startOfQuarter(quarter), to: endOfQuarter(quarter) }
+    },
+  },
+  {
+    code: "this-quarter",
+    label: "This Quarter",
+    range: () => {
+      const now = new Date()
+      return { from: startOfQuarter(now), to: endOfQuarter(now) }
+    },
+  },
+  {
+    code: "this-year",
+    label: "This Year",
+    range: () => {
+      const now = new Date()
+      return { from: startOfYear(now), to: endOfYear(now) }
+    },
+  },
+  {
+    code: "all-time",
+    label: "All Time",
+    range: () => ({ from: undefined, to: undefined }),
+  },
+]
+
+function dayKey(date: Date | undefined) {
+  return date ? format(date, "yyyy-MM-dd") : ""
+}
+
+function parseFilterDate(value: string | Date | undefined): Date | undefined {
+  if (!value) return undefined
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return parse(value, "yyyy-MM-dd", new Date())
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed
+}
+
+function rangesMatch(a: DateRange | undefined, b: DateRange | undefined) {
+  if (!a?.from && !b?.from && !a?.to && !b?.to) return true
+  if (!a?.from || !b?.from || !a?.to || !b?.to) return false
+  return isSameDay(a.from, b.from) && isSameDay(a.to, b.to)
+}
+
+function presetFromDate(defaultDate?: DateRange, fallback: DateRangePresetCode = "all-time"): DateRangePresetCode {
+  if (!defaultDate?.from && !defaultDate?.to) return "all-time"
+  const match = PRESETS.find((preset) => preset.code !== "all-time" && rangesMatch(defaultDate, preset.range()))
+  return match?.code ?? fallback
+}
 
 export function DateRangePicker({
   defaultDate,
@@ -19,118 +113,68 @@ export function DateRangePicker({
   defaultRange?: string
   onChange?: (date: DateRange | undefined) => void
 }) {
-  const predefinedRanges = [
-    {
-      code: "last-4-weeks",
-      label: "Last 4 weeks",
-      range: { from: subWeeks(new Date(), 4), to: new Date() },
-    },
-    {
-      code: "last-12-months",
-      label: "Last 12 months",
-      range: { from: subMonths(new Date(), 12), to: new Date() },
-    },
-    {
-      code: "month-to-date",
-      label: "Month to date",
-      range: { from: startOfMonth(new Date()), to: new Date() },
-    },
-    {
-      code: "quarter-to-date",
-      label: "Quarter to date",
-      range: { from: startOfQuarter(new Date()), to: new Date() },
-    },
-    {
-      code: `${new Date().getFullYear()}`,
-      label: `${new Date().getFullYear()}`,
-      range: {
-        from: new Date(new Date().getFullYear(), 0, 1),
-        to: new Date(),
-      },
-    },
-    {
-      code: `${new Date().getFullYear() - 1}`,
-      label: `${new Date().getFullYear() - 1}`,
-      range: {
-        from: new Date(new Date().getFullYear() - 1, 0, 1),
-        to: new Date(new Date().getFullYear(), 0, 1),
-      },
-    },
-    {
-      code: "all-time",
-      label: "All time",
-      range: { from: undefined, to: undefined },
-    },
-  ]
+  const initialDate: DateRange | undefined = useMemo(
+    () => ({
+      from: parseFilterDate(defaultDate?.from),
+      to: parseFilterDate(defaultDate?.to),
+    }),
+    // Only seed from the first props; controlled updates go through onChange + parent filters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  )
 
-  const [rangeName, setRangeName] = useState<string>(defaultDate?.from ? "custom" : defaultRange)
-  const [dateRange, setDateRange] = useState<DateRange | undefined>(defaultDate)
+  const fallback = (PRESETS.some((preset) => preset.code === defaultRange) ? defaultRange : "all-time") as DateRangePresetCode
+  const [selected, setSelected] = useState<DateRangePresetCode>(() => presetFromDate(initialDate, fallback))
 
-  useEffect(() => {
-    if (!defaultDate?.from) {
-      setRangeName(defaultRange)
-      setDateRange(undefined)
-    }
-  }, [defaultDate, defaultRange])
-
-  const getDisplayText = () => {
-    if (rangeName === "custom") {
-      if (dateRange?.from) {
-        return dateRange.to
-          ? `${format(dateRange.from, "LLL dd, y")} - ${format(dateRange.to, "LLL dd, y")}`
-          : format(dateRange.from, "LLL dd, y")
-      }
-      return "Select dates"
-    }
-    return predefinedRanges.find((range) => range.code === rangeName)?.label || "Select dates"
-  }
+  const selectedPreset = PRESETS.find((preset) => preset.code === selected) ?? PRESETS[PRESETS.length - 1]
+  const activeRange = selected === "all-time" ? undefined : selectedPreset.range()
+  const summary =
+    selected === "all-time"
+      ? "All Time"
+      : activeRange?.from && activeRange.to
+        ? `${selectedPreset.label} (${format(activeRange.from, "dd MMM yyyy")} - ${format(activeRange.to, "dd MMM yyyy")})`
+        : selectedPreset.label
 
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          id="date"
-          variant={"outline"}
-          className={cn(
-            "w-auto min-w-[130px] justify-start text-left font-normal",
-            rangeName === "all-time" && "text-muted-foreground"
-          )}
-        >
-          <CalendarIcon className="mr-2 h-4 w-4" />
-          {getDisplayText()}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="flex flex-row gap-3 w-auto p-0" align="end">
-        <div className="flex flex-col gap-3 p-3 border-r">
-          {predefinedRanges.map(({ code, label }) => (
-            <Button
-              key={code}
-              variant="ghost"
-              className="justify-start pr-5"
-              onClick={() => {
-                setRangeName(code)
-                const newDateRange = predefinedRanges.find((range) => range.code === code)?.range
-                setDateRange(newDateRange)
-                onChange?.(newDateRange)
-              }}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-        <Calendar
-          autoFocus
-          mode="range"
-          defaultMonth={dateRange?.from}
-          selected={dateRange}
-          onSelect={(newDateRange) => {
-            setRangeName("custom")
-            setDateRange(newDateRange)
-            onChange?.(newDateRange)
-          }}
-          numberOfMonths={2}
-        />
-      </PopoverContent>
-    </Popover>
+    <Select
+      value={selected}
+      onValueChange={(value) => {
+        const code = value as DateRangePresetCode
+        const preset = PRESETS.find((item) => item.code === code)
+        if (!preset) return
+        const next = preset.range()
+        setSelected(code)
+        onChange?.(code === "all-time" ? { from: undefined, to: undefined } : next)
+      }}
+    >
+      <SelectTrigger className="w-auto min-w-[220px]" title={summary}>
+        <SelectValue placeholder="Select time range">{selectedPreset.label}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {PRESETS.map((preset) => {
+          const range = preset.range()
+          const detail =
+            preset.code === "all-time"
+              ? "No date filter"
+              : `${format(range.from!, "dd MMM yyyy")} - ${format(range.to!, "dd MMM yyyy")}`
+          return (
+            <SelectItem key={preset.code} value={preset.code} textValue={preset.label}>
+              <span className="flex flex-col items-start gap-0.5 py-0.5">
+                <span className="font-medium">{preset.label}</span>
+                <span className="text-xs text-muted-foreground">{detail}</span>
+              </span>
+            </SelectItem>
+          )
+        })}
+      </SelectContent>
+    </Select>
   )
+}
+
+/** Format a picked range for URL / export filters in local calendar dates. */
+export function formatDateRangeFilter(date: DateRange | undefined) {
+  return {
+    dateFrom: date?.from ? dayKey(date.from) : undefined,
+    dateTo: date?.to ? dayKey(date.to) : undefined,
+  }
 }

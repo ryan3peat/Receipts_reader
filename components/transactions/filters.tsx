@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { isFiltered, useTransactionFilters } from "@/hooks/use-transaction-filters"
 import { TransactionFilters } from "@/models/transactions"
 import { Category, Field, Project } from "@/prisma/client"
+import { format } from "date-fns"
 import { X } from "lucide-react"
 
 export function TransactionSearchAndFilters({
@@ -82,12 +83,12 @@ export function TransactionSearchAndFilters({
 
         <DateRangePicker
           defaultDate={{
-            from: filters.dateFrom ? new Date(filters.dateFrom) : undefined,
-            to: filters.dateTo ? new Date(filters.dateTo) : undefined,
+            from: filters.dateFrom ? new Date(`${filters.dateFrom}T12:00:00`) : undefined,
+            to: filters.dateTo ? new Date(`${filters.dateTo}T12:00:00`) : undefined,
           }}
           onChange={(date) => {
-            handleFilterChange("dateFrom", date?.from ? date.from.toISOString() : undefined)
-            handleFilterChange("dateTo", date?.to ? date.to.toISOString() : undefined)
+            handleFilterChange("dateFrom", date?.from ? format(date.from, "yyyy-MM-dd") : undefined)
+            handleFilterChange("dateTo", date?.to ? format(date.to, "yyyy-MM-dd") : undefined)
           }}
         />
 
