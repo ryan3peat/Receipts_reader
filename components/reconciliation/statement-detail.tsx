@@ -55,6 +55,10 @@ export function StatementDetail({
   const filter = choice ?? (missing > 0 ? "missing" : "all")
   const lines = ready ? (filter === "missing" ? ready.lines.filter((line) => !line.hasReceipt) : ready.lines) : []
   const multiple = group.statementIds.length > 1
+  const attached = purchases - missing
+  const receiptsHref = `/sap/export-receipts?ids=${encodeURIComponent(group.statementIds.join(","))}${
+    group.month ? `&month=${encodeURIComponent(group.month)}` : ""
+  }`
 
   return (
     <div className="space-y-5">
@@ -94,6 +98,16 @@ export function StatementDetail({
               </a>
             </Button>
           ))}
+          {attached > 0 ? (
+            <Button variant="outline" asChild>
+              {/* Same plain-link pattern: the route builds a zip of receipt PDFs. */}
+              <a href={receiptsHref}>Export Receipts</a>
+            </Button>
+          ) : (
+            <Button variant="outline" disabled>
+              Export Receipts
+            </Button>
+          )}
         </div>
         <p className="text-sm text-muted-foreground">
           {missing === 0
