@@ -464,10 +464,6 @@ describe("Line-item splitting and Woolworths/IGA * and Coles % GST detection", (
         { name: "Bananas", totalCents: 500, categoryCode: "2105", departmentCode: "02", hasGst: false },
       ],
     }
-    const efi = new Map([
-      ["2100|01", { code: "2100-01", name: "Office Supplies - Ops" }],
-      ["2105|02", { code: "2105-02", name: "Staff Amenities - Sales" }],
-    ])
     const rows = sapRowsForReceipts([receipt], {
       categories: new Map([
         ["2100", "Office Supplies"],
@@ -475,12 +471,11 @@ describe("Line-item splitting and Woolworths/IGA * and Coles % GST detection", (
       ]),
       projects: new Map(),
       dimension: "ANNMAD",
-      efi,
       defaultDepartment: "01",
     })
     expect(rows.map((r) => [r.description, r.glCode, r.gstCode, r.gstAmountCents, r.amountCents])).toEqual([
-      ["*Paper Towels", "2100-01", "P1", 100, 1000],
-      ["Bananas", "2105-02", "P2", 0, 500],
+      ["*Paper Towels", "2100", "P1", 100, 1000],
+      ["Bananas", "2105", "P2", 0, 500],
     ])
   })
 })

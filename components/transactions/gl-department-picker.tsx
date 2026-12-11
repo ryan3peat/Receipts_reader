@@ -10,7 +10,7 @@ import { useMemo, useState } from "react"
 
 type Props = {
   picker: GlPicker
-  /** GL field key the receipt already has, or the NR code to match against a field. */
+  /** GL field key the receipt already has, or the Essential Flavours code to match against a field. */
   initialCode: string | null | undefined
   initialSplits?: DepartmentSplit[] | null
   /** Label above the category list. Defaults to GL Code. */

@@ -49,7 +49,7 @@ model User {
   cardStatements      CardStatement[] @relation("StatementEmployee")
   departments           Department[]
   departmentMemberships UserDepartment[]
-  efiCodes              EfiCode[]
+  nrCodes               NrCode[]
   glFields              GlField[]
 
   @@map("users")
@@ -318,7 +318,6 @@ model Department {
   name      String
   createdAt DateTime @default(now()) @map("created_at")
   people    UserDepartment[]
-  efiCodes  EfiCode[]
   glFields  GlFieldDepartment[]
 
   @@unique([userId, code])
@@ -336,25 +335,22 @@ model UserDepartment {
   @@map("user_departments")
 }
 
-// The specific account SAP posts to, e.g. 2210-03. nrCode links it to the GL code cardholders choose.
-model EfiCode {
-  id           String     @id @default(uuid()) @db.Uuid
-  userId       String     @map("user_id") @db.Uuid
-  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  code         String
-  name         String
-  departmentId String     @map("department_id") @db.Uuid
-  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
-  nrCode       String?    @map("nr_code")
-  ignored      Boolean    @default(false)
-  createdAt    DateTime   @default(now()) @map("created_at")
+// Network Research GL code. Optional efiCode links it to the Essential Flavours code cardholders pick.
+model NrCode {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code      String
+  name      String
+  efiCode   String?  @map("efi_code")
+  ignored   Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
 
   @@unique([userId, code])
-  @@unique([userId, nrCode, departmentId])
-  @@map("efi_codes")
+  @@map("nr_codes")
 }
 
-// A GL choice shown to cardholders. Single fields use the NR code as key. Combined fields have their own key.
+// A GL choice shown to cardholders. Single fields use the EFI code as key. Combined fields have their own key.
 model GlField {
   id          String              @id @default(uuid()) @db.Uuid
   userId      String              @map("user_id") @db.Uuid
@@ -372,6 +368,7 @@ model GlField {
   @@map("gl_fields")
 }
 
+// Member of a GL field. nr_code stores the Essential Flavours code (or a combined-field member). Column name kept.
 model GlFieldMember {
   fieldId String  @map("field_id") @db.Uuid
   field   GlField @relation(fields: [fieldId], references: [id], onDelete: Cascade)

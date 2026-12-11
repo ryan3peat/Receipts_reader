@@ -24,7 +24,7 @@ export type SapReceipt = {
   merchant: string | null
   name: string | null
   description: string | null
-  /** NR code chosen by the cardholder or Accounts. Null when no code has been chosen yet. */
+  /** Essential Flavours GL code chosen by the cardholder or Accounts. Null when no code has been chosen yet. */
   categoryCode: string | null
   projectCode: string | null
   /** Departments the receipt is charged to. Empty means the cardholder's default department. */
@@ -724,7 +724,7 @@ type Catalog = {
   categories: Map<string, string>
   projects: Map<string, string>
   dimension: string
-  /** EFI codes keyed by NR code and department. Undefined keeps the NR codes as they are (no departments set up). */
+  /** Unused by export. Left unset so the Essential Flavours code on the row is posted as-is. */
   efi?: EfiLookup
   /** Department of the cardholder, used when a receipt has no split. */
   defaultDepartment?: string | null
@@ -734,7 +734,7 @@ function appendNote(note: string, extra: string) {
   return note ? `${note}. ${extra}` : extra
 }
 
-// Turns the NR code on a row into the department's EFI code. Rows that cannot be posted keep a note for Accounts.
+// Keeps the Essential Flavours code when catalog.efi is unset. A lookup is only applied if a caller still passes one.
 function toEfiRow(row: SapRow, departmentCode: string, catalog: Catalog): SapRow {
   if (!catalog.efi) return row
   if (!row.glCode) return { ...row, note: appendNote(row.note, "Accounts to choose the GL code") }

@@ -1,18 +1,18 @@
 "use client"
 
 import {
-  autoFillFromEfiAction,
   combineFieldsAction,
-  createEfiCodeAction,
   createNrCodeAction,
-  deleteEfiCodeAction,
-  linkEfiCodeAction,
+  createNrCodeRowAction,
+  deleteNrCodeAction,
+  linkNrCodeAction,
+  reloadGlCodesFromSheetAction,
   renameFieldAction,
   seedFromSheetAction,
-  setEfiIgnoredAction,
   setFieldDepartmentsAction,
+  setNrIgnoredAction,
   splitFieldAction,
-  updateEfiCodeAction,
+  updateNrCodeRowAction,
 } from "@/app/(app)/settings/categories/actions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -49,34 +49,31 @@ export type BoardField = {
 export type BoardData = {
   departments: { id: string; code: string; name: string }[]
   fields: BoardField[]
-  efi: {
+  nr: {
     id: string
     code: string
     name: string
-    departmentId: string
-    departmentCode: string
-    nrCode: string | null
+    efiCode: string | null
     ignored: boolean
   }[]
-  nrCodes: { code: string; name: string }[]
+  efiCodes: { code: string; name: string }[]
 }
 
-type EfiRow = BoardData["efi"][number]
-type EfiInput = { code: string; name: string; departmentId: string; nrCode: string | null }
+type NrRow = BoardData["nr"][number]
+type NrInput = { code: string; name: string; efiCode: string | null }
 
 type DragData = { fieldId: string; origin: string | null; ids: string[] }
 type Dialog =
   | { kind: "combine"; ids: string[] }
   | { kind: "rename"; field: BoardField }
+  | { kind: "new-gl" }
   | { kind: "new-nr" }
-  | { kind: "new-efi" }
-  | { kind: "edit-efi"; efi: EfiRow }
-  | { kind: "delete-efi"; efi: EfiRow }
+  | { kind: "edit-nr"; nr: NrRow }
+  | { kind: "delete-nr"; nr: NrRow }
   | null
 
 // Radix Select cannot use an empty string as a value, so these stand in for "no choice".
 const NONE = "__none__"
-const ALL = "__all__"
 
 const boardCollision: CollisionDetection = (args) => {
   const hits = pointerWithin(args)
@@ -105,7 +102,7 @@ function parseDropTarget(overId: string): { kind: "pool" } | { kind: "department
 
 export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDepartments: boolean }) {
   const router = useRouter()
-  const [tab, setTab] = useState<"board" | "efi">("board")
+  const [tab, setTab] = useState<"board" | "nr">("board")
   const [pending, startTransition] = useTransition()
   const [message, setMessage] = useState<{ kind: "error" | "info"; text: string } | null>(null)
   const [dialog, setDialog] = useState<Dialog>(null)
@@ -126,12 +123,7 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
   }, [data.fields])
 
   const fieldById = useMemo(() => new Map(fields.map((field) => [field.id, field])), [fields])
-  const nameOf = useMemo(() => new Map(data.nrCodes.map((nr) => [nr.code, nr.name])), [data.nrCodes])
-  const efiFor = useMemo(() => {
-    const map = new Map<string, BoardData["efi"][number]>()
-    for (const efi of data.efi) if (efi.nrCode) map.set(`${efi.nrCode}|${efi.departmentId}`, efi)
-    return map
-  }, [data.efi])
+  const nameOf = useMemo(() => new Map(data.efiCodes.map((row) => [row.code, row.name])), [data.efiCodes])
 
   function run(work: () => Promise<{ success: boolean; error?: string }>, done?: string) {
     setMessage(null)
@@ -221,8 +213,8 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
       <div className="space-y-4 rounded-md border p-6">
         <h3 className="text-lg font-semibold">Set up departments</h3>
         <p className="max-w-2xl text-sm text-muted-foreground">
-          Load the departments, GL codes (NR), EFI codes and cardholder departments from the credit card workbook. This
-          only runs once, and only when no departments exist yet.
+          Load the departments, Essential Flavours GL codes, Network Research (NR) codes, and cardholder departments from
+          the credit card workbook. This only runs once, and only when no departments exist yet.
         </p>
         <Button
           disabled={pending}
@@ -233,7 +225,7 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
               const s = result.summary
               setMessage({
                 kind: "info",
-                text: `Loaded ${s.departments} departments, ${s.efiCodes} EFI codes, ${s.glFields} GL codes. ${s.peopleMatched} people assigned.${
+                text: `Loaded ${s.departments} departments, ${s.glFields} GL codes, ${s.nrCodes} NR codes. ${s.peopleMatched} people assigned.${
                   s.unmatched.length ? ` Not found as users: ${s.unmatched.join(", ")}.` : ""
                 }`,
               })
@@ -317,58 +309,68 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
     setOverDepartmentId(null)
   }
 
-  function cardTags(field: BoardField, departmentId: string | null) {
-    if (departmentId === null) {
-      const count = field.departmentIds.length
-      if (count === 0) return <Tag tone="warn">Unassigned</Tag>
-      const deptNames = data.departments
-        .filter((department) => field.departmentIds.includes(department.id))
-        .map((department) => `${department.code} ${department.name}`.trim())
-      return (
-        <TooltipProvider delayDuration={100}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="cursor-default">
-                <Tag tone="muted">{count} dept{count > 1 ? "s" : ""}</Tag>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-xs">
-              <ul className="space-y-0.5">
-                {deptNames.map((name) => (
-                  <li key={name}>{name}</li>
-                ))}
-              </ul>
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      )
+  function cardTags(field: BoardField) {
+    const count = field.departmentIds.length
+    if (count === 0) return <Tag tone="warn">Unassigned</Tag>
+    const deptNames = data.departments
+      .filter((department) => field.departmentIds.includes(department.id))
+      .map((department) => `${department.code} ${department.name}`.trim())
+    return (
+      <TooltipProvider delayDuration={100}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="cursor-default">
+              <Tag tone="muted">{count} dept{count > 1 ? "s" : ""}</Tag>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="max-w-xs">
+            <ul className="space-y-0.5">
+              {deptNames.map((name) => (
+                <li key={name}>{name}</li>
+              ))}
+            </ul>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    )
+  }
+
+  function reloadFromSheet() {
+    if (!window.confirm("Replace the GL board and NR codes from the workbook? Departments and people stay as they are.")) {
+      return
     }
-    return field.members.map((nr) => {
-      const efi = efiFor.get(`${nr}|${departmentId}`)
-      return efi ? (
-        <Tag key={nr} tone="ok">{efi.code}</Tag>
-      ) : (
-        <Tag key={nr} tone="bad">No EFI for {nr}</Tag>
-      )
+    run(async () => {
+      const result = await reloadGlCodesFromSheetAction()
+      if (!result.success) return result
+      const s = result.summary
+      setMessage({
+        kind: "info",
+        text: `Reloaded ${s.glFields} GL codes and ${s.nrCodes} NR codes. Departments and people were kept.`,
+      })
+      return { success: true }
     })
   }
 
   const overlayField = activeDrag ? fieldById.get(activeDrag.fieldId) : null
   // Ignored codes are deliberately left unlinked, so they do not count as work to do.
-  const unlinkedCount = data.efi.filter((efi) => !efi.nrCode && !efi.ignored).length
+  const unlinkedCount = data.nr.filter((row) => !row.efiCode && !row.ignored).length
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2 border-b">
+      <div className="flex flex-wrap items-end gap-2 border-b">
         <TabButton active={tab === "board"} onClick={() => setTab("board")}>
           Department visibility
         </TabButton>
-        <TabButton active={tab === "efi"} onClick={() => setTab("efi")}>
-          EFI codes
+        <TabButton active={tab === "nr"} onClick={() => setTab("nr")}>
+          NR codes
           {unlinkedCount > 0 && (
             <span className="ml-2 rounded-full bg-amber-100 px-2 text-xs text-amber-800">{unlinkedCount} unlinked</span>
           )}
         </TabButton>
+        <span className="flex-1" />
+        <Button variant="outline" size="sm" className="mb-1" disabled={pending} onClick={reloadFromSheet}>
+          Reload GL codes from sheet
+        </Button>
       </div>
 
       {message && (
@@ -401,14 +403,7 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
             <Button variant="outline" disabled={selected.size < 2} onClick={() => openCombine([...selected])}>
               {selected.size >= 2 ? `Combine ${selected.size} selected` : "Combine selected"}
             </Button>
-            <Button
-              variant="outline"
-              disabled={pending}
-              onClick={() => run(() => autoFillFromEfiAction(), "Added departments that already have an EFI code")}
-            >
-              Auto-fill from EFI
-            </Button>
-            <Button onClick={() => setDialog({ kind: "new-nr" })}>+ New GL code</Button>
+            <Button onClick={() => setDialog({ kind: "new-gl" })}>+ New GL code</Button>
           </div>
 
           <DndContext
@@ -435,7 +430,6 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
               <div className="flex gap-3 overflow-x-auto pb-2">
                 {data.departments.map((department, index) => {
                   const members = fields.filter((field) => field.departmentIds.includes(department.id))
-                  const gaps = members.filter((field) => field.members.some((nr) => !efiFor.has(`${nr}|${department.id}`)))
                   const showGap =
                     overDepartmentId === department.id &&
                     activeDrag !== null &&
@@ -446,11 +440,9 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
                       department={department}
                       tone={TONE[index % TONE.length]}
                       members={members}
-                      gaps={gaps.length}
                       showGap={showGap}
                       activeFieldId={activeDrag?.fieldId ?? null}
                       onRemove={(fieldId) => patchDepartments([fieldId], [], [department.id])}
-                      cardTags={cardTags}
                     />
                   )
                 })}
@@ -472,17 +464,16 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
         </>
       )}
 
-      {tab === "efi" && (
-        <EfiTable
+      {tab === "nr" && (
+        <NrTable
           data={data}
-          nameOf={nameOf}
-          onAdd={() => setDialog({ kind: "new-efi" })}
-          onEdit={(efi) => setDialog({ kind: "edit-efi", efi })}
-          onDelete={(efi) => setDialog({ kind: "delete-efi", efi })}
-          onIgnore={(efi, ignored) =>
-            run(() => setEfiIgnoredAction(efi.id, ignored), ignored ? `Ignored ${efi.code}` : `Restored ${efi.code}`)
+          onAdd={() => setDialog({ kind: "new-nr" })}
+          onEdit={(nr) => setDialog({ kind: "edit-nr", nr })}
+          onDelete={(nr) => setDialog({ kind: "delete-nr", nr })}
+          onIgnore={(nr, ignored) =>
+            run(() => setNrIgnoredAction(nr.id, ignored), ignored ? `Ignored ${nr.code}` : `Restored ${nr.code}`)
           }
-          onLink={(id, nr) => run(() => linkEfiCodeAction(id, nr))}
+          onLink={(id, efiCode) => run(() => linkNrCodeAction(id, efiCode))}
         />
       )}
 
@@ -509,8 +500,8 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
           }}
         />
       )}
-      {dialog?.kind === "new-nr" && (
-        <NewNrDialog
+      {dialog?.kind === "new-gl" && (
+        <NewGlDialog
           onClose={() => setDialog(null)}
           onSave={(code, name) => {
             setDialog(null)
@@ -518,42 +509,40 @@ export function GlCodesBoard({ data, hasDepartments }: { data: BoardData; hasDep
           }}
         />
       )}
-      {dialog?.kind === "new-efi" && (
-        <EfiDialog
-          title="New EFI code"
-          submitLabel="Create EFI code"
-          departments={data.departments}
-          nrCodes={data.nrCodes}
+      {dialog?.kind === "new-nr" && (
+        <NrDialog
+          title="New NR code"
+          submitLabel="Create NR code"
+          efiCodes={data.efiCodes}
           onClose={() => setDialog(null)}
           onSave={(input) => {
             setDialog(null)
-            run(() => createEfiCodeAction(input), `Created ${input.code}`)
+            run(() => createNrCodeRowAction(input), `Created ${input.code}`)
           }}
         />
       )}
-      {dialog?.kind === "edit-efi" && (
-        <EfiDialog
-          title="Edit EFI code"
+      {dialog?.kind === "edit-nr" && (
+        <NrDialog
+          title="Edit NR code"
           submitLabel="Save"
-          initial={dialog.efi}
-          departments={data.departments}
-          nrCodes={data.nrCodes}
+          initial={dialog.nr}
+          efiCodes={data.efiCodes}
           onClose={() => setDialog(null)}
           onSave={(input) => {
-            const id = dialog.efi.id
+            const id = dialog.nr.id
             setDialog(null)
-            run(() => updateEfiCodeAction(id, input), `Saved ${input.code}`)
+            run(() => updateNrCodeRowAction(id, input), `Saved ${input.code}`)
           }}
         />
       )}
-      {dialog?.kind === "delete-efi" && (
-        <DeleteEfiDialog
-          efi={dialog.efi}
+      {dialog?.kind === "delete-nr" && (
+        <DeleteNrDialog
+          nr={dialog.nr}
           onClose={() => setDialog(null)}
           onConfirm={() => {
-            const { id, code } = dialog.efi
+            const { id, code } = dialog.nr
             setDialog(null)
-            run(() => deleteEfiCodeAction(id), `Deleted ${code}`)
+            run(() => deleteNrCodeAction(id), `Deleted ${code}`)
           }}
         />
       )}
@@ -580,7 +569,7 @@ function PoolColumn({
   onToggle: (id: string) => void
   onRename: (field: BoardField) => void
   onSplit: (id: string) => void
-  cardTags: (field: BoardField, departmentId: string | null) => React.ReactNode
+  cardTags: (field: BoardField) => React.ReactNode
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: POOL_ID })
   return (
@@ -589,7 +578,7 @@ function PoolColumn({
       className={`flex max-h-[70vh] min-h-[320px] flex-col rounded-md border bg-muted/30 ${isOver && isOverPool ? "ring-2 ring-primary/40" : ""}`}
     >
       <div className="flex items-center justify-between border-b px-3 py-2 text-sm font-medium">
-        <span>GL codes (NR)</span>
+        <span>GL codes (EFI)</span>
         <span className="text-xs text-muted-foreground">
           {fields.length} of {total}
         </span>
@@ -629,7 +618,7 @@ function PoolCard({
   onToggle: (id: string) => void
   onRename: (field: BoardField) => void
   onSplit: (id: string) => void
-  cardTags: (field: BoardField, departmentId: string | null) => React.ReactNode
+  cardTags: (field: BoardField) => React.ReactNode
 }) {
   const ids = selected.has(field.id) ? [...selected] : [field.id]
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -674,7 +663,7 @@ function PoolCard({
               ))}
             </div>
           )}
-          <div className="mt-1 flex flex-wrap gap-1">{cardTags(field, null)}</div>
+          <div className="mt-1 flex flex-wrap gap-1">{cardTags(field)}</div>
         </div>
         <div className="flex flex-col gap-1">
           <button
@@ -707,20 +696,16 @@ function DepartmentLane({
   department,
   tone,
   members,
-  gaps,
   showGap,
   activeFieldId,
   onRemove,
-  cardTags,
 }: {
   department: BoardData["departments"][number]
   tone: string
   members: BoardField[]
-  gaps: number
   showGap: boolean
   activeFieldId: string | null
   onRemove: (fieldId: string) => void
-  cardTags: (field: BoardField, departmentId: string | null) => React.ReactNode
 }) {
   const { setNodeRef } = useDroppable({ id: `dept:${department.id}` })
   const gapOpen = showGap
@@ -739,7 +724,6 @@ function DepartmentLane({
           </span>
           <span className="text-xs text-muted-foreground">{members.length}</span>
         </div>
-        {gaps > 0 && <p className="text-xs text-amber-700">{gaps} without EFI code</p>}
       </div>
       <div className="flex-1 space-y-2 overflow-y-auto p-2">
         {gapOpen && <DropGap label="Drop here" />}
@@ -750,7 +734,6 @@ function DepartmentLane({
             departmentId={department.id}
             dragging={activeFieldId === field.id}
             onRemove={onRemove}
-            cardTags={cardTags}
           />
         ))}
         {members.length === 0 && !gapOpen && (
@@ -768,13 +751,11 @@ function LaneCard({
   departmentId,
   dragging,
   onRemove,
-  cardTags,
 }: {
   field: BoardField
   departmentId: string
   dragging: boolean
   onRemove: (fieldId: string) => void
-  cardTags: (field: BoardField, departmentId: string | null) => React.ReactNode
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: fieldDragId(field.id, departmentId),
@@ -806,7 +787,6 @@ function LaneCard({
           ×
         </button>
       </div>
-      <div className="mt-1 flex flex-wrap gap-1">{cardTags(field, departmentId)}</div>
     </div>
   )
 }
@@ -869,7 +849,7 @@ function CombineDialog({
   return (
     <Modal title="Combine GL codes" onClose={onClose}>
       <p className="mb-3 text-sm text-muted-foreground">
-        Cardholders see one field. Each code keeps its own EFI codes per department.
+        Cardholders see one field. SAP posts the Essential Flavours code you choose here.
       </p>
       <div className="mb-3 flex flex-wrap gap-1">
         {codes.map((code) => (
@@ -965,17 +945,16 @@ function RenameDialog({
   )
 }
 
-function NewNrDialog({ onClose, onSave }: { onClose: () => void; onSave: (code: string, name: string) => void }) {
+function NewGlDialog({ onClose, onSave }: { onClose: () => void; onSave: (code: string, name: string) => void }) {
   const [code, setCode] = useState("")
   const [name, setName] = useState("")
   return (
-    <Modal title="New GL code (NR)" onClose={onClose}>
+    <Modal title="New GL code" onClose={onClose}>
       <p className="mb-3 text-sm text-muted-foreground">
-        The simple code cardholders pick. It is hidden until you drag it onto a department. Then add its EFI codes on the EFI
-        codes tab.
+        The Essential Flavours code cardholders pick. It stays hidden until you drag it onto a department.
       </p>
       <label className="text-sm font-medium">Code</label>
-      <Input className="mt-1" value={code} onChange={(event) => setCode(event.target.value)} placeholder="e.g. 2230" />
+      <Input className="mt-1 font-mono" value={code} onChange={(event) => setCode(event.target.value)} placeholder="e.g. 2230" />
       <label className="mt-3 block text-sm font-medium">Name</label>
       <Input className="mt-1" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Trade Shows" />
       <div className="mt-5 flex justify-end gap-2">
@@ -988,77 +967,63 @@ function NewNrDialog({ onClose, onSave }: { onClose: () => void; onSave: (code: 
   )
 }
 
-function EfiDialog({
+function NrDialog({
   title,
   submitLabel,
   initial,
-  departments,
-  nrCodes,
+  efiCodes,
   onClose,
   onSave,
 }: {
   title: string
   submitLabel: string
-  initial?: EfiInput
-  departments: BoardData["departments"]
-  nrCodes: BoardData["nrCodes"]
+  initial?: NrInput
+  efiCodes: BoardData["efiCodes"]
   onClose: () => void
-  onSave: (input: EfiInput) => void
+  onSave: (input: NrInput) => void
 }) {
   const [code, setCode] = useState(initial?.code ?? "")
   const [name, setName] = useState(initial?.name ?? "")
-  const [departmentId, setDepartmentId] = useState(initial?.departmentId ?? departments[0]?.id ?? "")
-  const [nrCode, setNrCode] = useState(initial?.nrCode ?? NONE)
+  const [efiCode, setEfiCode] = useState(initial?.efiCode ?? NONE)
   return (
     <Modal title={title} onClose={onClose}>
-      <p className="mb-3 text-sm text-muted-foreground">The specific account SAP posts to. Link it to the GL code cardholders choose.</p>
-      <label className="text-sm font-medium">Link to GL code (NR)</label>
-      <Select value={nrCode} onValueChange={setNrCode}>
+      <p className="mb-3 text-sm text-muted-foreground">
+        The Network Research code. Link it to the Essential Flavours GL code cardholders pick.
+      </p>
+      <label className="text-sm font-medium">Link to GL code (EFI)</label>
+      <Select value={efiCode ?? NONE} onValueChange={setEfiCode}>
         <SelectTrigger className="mt-1">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value={NONE}>Not linked yet</SelectItem>
-          {nrCodes.map((nr) => (
-            <SelectItem key={nr.code} value={nr.code}>
-              {nr.code} {nr.name}
+          <SelectItem value={NONE}>Not linked</SelectItem>
+          {efiCodes.map((row) => (
+            <SelectItem key={row.code} value={row.code}>
+              {row.code} {row.name}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
-      <label className="mt-3 block text-sm font-medium">Department</label>
-      <Select value={departmentId} onValueChange={setDepartmentId}>
-        <SelectTrigger className="mt-1">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {departments.map((department) => (
-            <SelectItem key={department.id} value={department.id}>
-              {department.code} {department.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <label className="mt-3 block text-sm font-medium">EFI code</label>
-      <Input className="mt-1 font-mono" value={code} onChange={(event) => setCode(event.target.value)} placeholder="e.g. 2230-04" />
+      <label className="mt-3 block text-sm font-medium">NR code</label>
+      <Input className="mt-1 font-mono" value={code} onChange={(event) => setCode(event.target.value)} placeholder="e.g. 2060" />
       <label className="mt-3 block text-sm font-medium">Account name</label>
-      <Input className="mt-1" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Trade Shows - Sales (SM)" />
+      <Input className="mt-1" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Stationery" />
       <div className="mt-5 flex justify-end gap-2">
         <Button variant="outline" onClick={onClose}>
           Cancel
         </Button>
-        <Button onClick={() => onSave({ code, name, departmentId, nrCode: nrCode === NONE ? null : nrCode })}>{submitLabel}</Button>
+        <Button onClick={() => onSave({ code, name, efiCode: efiCode === NONE ? null : efiCode })}>{submitLabel}</Button>
       </div>
     </Modal>
   )
 }
 
-function DeleteEfiDialog({ efi, onClose, onConfirm }: { efi: EfiRow; onClose: () => void; onConfirm: () => void }) {
+function DeleteNrDialog({ nr, onClose, onConfirm }: { nr: NrRow; onClose: () => void; onConfirm: () => void }) {
   return (
-    <Modal title="Delete EFI code" onClose={onClose}>
+    <Modal title="Delete NR code" onClose={onClose}>
       <p className="text-sm text-muted-foreground">
-        Delete <span className="font-mono">{efi.code}</span> {efi.name}? Its department and GL code link are removed. This
-        cannot be undone. To leave it out of the warning without deleting it, use Ignore instead.
+        Delete <span className="font-mono">{nr.code}</span> {nr.name}? This cannot be undone. To leave it out of the
+        warning without deleting it, use Ignore instead.
       </p>
       <div className="mt-5 flex justify-end gap-2">
         <Button variant="outline" onClick={onClose}>
@@ -1072,9 +1037,14 @@ function DeleteEfiDialog({ efi, onClose, onConfirm }: { efi: EfiRow; onClose: ()
   )
 }
 
-function EfiTable({
+function nrStatus(row: NrRow) {
+  if (row.ignored) return "Ignored"
+  if (row.efiCode) return "Linked"
+  return "Unlinked"
+}
+
+function NrTable({
   data,
-  nameOf,
   onAdd,
   onEdit,
   onDelete,
@@ -1082,47 +1052,32 @@ function EfiTable({
   onLink,
 }: {
   data: BoardData
-  nameOf: Map<string, string>
   onAdd: () => void
-  onEdit: (efi: EfiRow) => void
-  onDelete: (efi: EfiRow) => void
-  onIgnore: (efi: EfiRow, ignored: boolean) => void
-  onLink: (efiId: string, nrCode: string | null) => void
+  onEdit: (nr: NrRow) => void
+  onDelete: (nr: NrRow) => void
+  onIgnore: (nr: NrRow, ignored: boolean) => void
+  onLink: (nrId: string, efiCode: string | null) => void
 }) {
   const [query, setQuery] = useState("")
-  const [department, setDepartment] = useState(ALL)
   const [status, setStatus] = useState<"all" | "unlinked" | "ignored">("all")
-  const unlinked = data.efi.filter((efi) => !efi.nrCode && !efi.ignored).length
-  const rows = data.efi.filter((efi) => {
-    if (department !== ALL && efi.departmentId !== department) return false
-    if (status === "unlinked" && (efi.nrCode || efi.ignored)) return false
-    if (status === "ignored" && !efi.ignored) return false
+  const nameOf = useMemo(() => new Map(data.efiCodes.map((row) => [row.code, row.name])), [data.efiCodes])
+  const unlinked = data.nr.filter((row) => !row.efiCode && !row.ignored).length
+  const rows = data.nr.filter((row) => {
+    if (status === "unlinked" && (row.efiCode || row.ignored)) return false
+    if (status === "ignored" && !row.ignored) return false
     const q = query.trim().toLowerCase()
-    return !q || efi.code.toLowerCase().includes(q) || efi.name.toLowerCase().includes(q)
+    const linkedName = row.efiCode ? (nameOf.get(row.efiCode) ?? "") : ""
+    return !q || row.code.toLowerCase().includes(q) || row.name.toLowerCase().includes(q) || linkedName.toLowerCase().includes(q)
   })
   return (
     <div className="space-y-4">
       {unlinked > 0 && (
         <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          {unlinked} EFI codes are not linked to a GL code (NR). Cardholders cannot pick them until they are linked. Ignore any
-          that do not need one. Each GL code can have one EFI code per department.
+          {unlinked} NR codes are not linked to an Essential Flavours GL code. Ignore any that do not need a link.
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Input placeholder="Search EFI code or name..." value={query} onChange={(event) => setQuery(event.target.value)} className="w-64" />
-        <Select value={department} onValueChange={setDepartment}>
-          <SelectTrigger className="w-56">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>All departments</SelectItem>
-            {data.departments.map((item) => (
-              <SelectItem key={item.id} value={item.id}>
-                {item.code} {item.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Input placeholder="Search NR code or name..." value={query} onChange={(event) => setQuery(event.target.value)} className="w-64" />
         {(["all", "unlinked", "ignored"] as const).map((value) => (
           <button
             key={value}
@@ -1133,56 +1088,51 @@ function EfiTable({
           </button>
         ))}
         <span className="flex-1" />
-        <Button onClick={onAdd}>+ New EFI code</Button>
+        <Button onClick={onAdd}>+ New NR code</Button>
       </div>
       <div className="overflow-auto rounded-md border">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
             <tr>
-              <th className="px-3 py-2 font-medium">EFI code</th>
+              <th className="px-3 py-2 font-medium">NR code</th>
               <th className="px-3 py-2 font-medium">Account name</th>
-              <th className="px-3 py-2 font-medium">Department</th>
-              <th className="px-3 py-2 font-medium">Linked GL code (NR)</th>
+              <th className="px-3 py-2 font-medium">Linked GL Code (EFI)</th>
+              <th className="px-3 py-2 font-medium">Status</th>
               <th className="px-3 py-2 text-right font-medium">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((efi) => (
-              <tr key={efi.id} className="border-t">
-                <td className="px-3 py-2 font-mono text-xs">{efi.code}</td>
-                <td className="px-3 py-2">{efi.name}</td>
+            {rows.map((row) => (
+              <tr key={row.id} className="border-t">
+                <td className="px-3 py-2 font-mono text-xs">{row.code}</td>
+                <td className="px-3 py-2">{row.name}</td>
                 <td className="px-3 py-2">
-                  {efi.departmentCode} {data.departments.find((item) => item.id === efi.departmentId)?.name}
+                  <Select value={row.efiCode ?? NONE} onValueChange={(value) => onLink(row.id, value === NONE ? null : value)}>
+                    <SelectTrigger className="w-64">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>Not linked</SelectItem>
+                      {data.efiCodes.map((efi) => (
+                        <SelectItem key={efi.code} value={efi.code}>
+                          {efi.code} {efi.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </td>
-                <td className="px-3 py-2">
-                  <div className="flex items-center gap-2">
-                    <Select value={efi.nrCode ?? NONE} onValueChange={(value) => onLink(efi.id, value === NONE ? null : value)}>
-                      <SelectTrigger className="w-56">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={NONE}>Not linked</SelectItem>
-                        {data.nrCodes.map((nr) => (
-                          <SelectItem key={nr.code} value={nr.code}>
-                            {nr.code} {nameOf.get(nr.code) ?? nr.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    {efi.ignored && <Tag tone="muted">Ignored</Tag>}
-                  </div>
-                </td>
+                <td className="px-3 py-2">{nrStatus(row)}</td>
                 <td className="px-3 py-2">
                   <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                    {!efi.nrCode && (
-                      <Button variant="outline" size="sm" onClick={() => onIgnore(efi, !efi.ignored)}>
-                        {efi.ignored ? "Restore" : "Ignore"}
+                    {!row.efiCode && (
+                      <Button variant="outline" size="sm" onClick={() => onIgnore(row, !row.ignored)}>
+                        {row.ignored ? "Restore" : "Ignore"}
                       </Button>
                     )}
-                    <Button variant="outline" size="sm" onClick={() => onEdit(efi)}>
+                    <Button variant="outline" size="sm" onClick={() => onEdit(row)}>
                       Edit
                     </Button>
-                    <Button variant="ghost" size="sm" className="text-red-600 hover:text-red-700" onClick={() => onDelete(efi)}>
+                    <Button variant="ghost" size="sm" className="text-red-600 hover:text-red-700" onClick={() => onDelete(row)}>
                       Delete
                     </Button>
                   </div>
@@ -1192,7 +1142,7 @@ function EfiTable({
             {rows.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">
-                  No EFI codes match
+                  No NR codes match
                 </td>
               </tr>
             )}

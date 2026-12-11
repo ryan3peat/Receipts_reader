@@ -11,7 +11,7 @@ export type GlPicker = {
 }
 
 /**
- * Accounts pick any NR category, as before. Cardholders pick a category name from their departments,
+ * Accounts pick any Essential Flavours category. Cardholders pick a category name from their departments,
  * and can add other departments when splitting a receipt.
  */
 export async function glFormChoices(actor: Actor): Promise<{ options: GlOption[]; picker: GlPicker | null }> {

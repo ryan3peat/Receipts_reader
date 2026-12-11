@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db"
 import type { GlFieldRule } from "@/lib/gl-resolve"
 import { randomHexColor } from "@/lib/utils"
 import { ESSENTIAL_CATEGORIES } from "@/models/gl-codes"
-import { SEED_DEPARTMENTS, SEED_EFI_CODES, SEED_NR_CODES, SEED_PEOPLE } from "@/models/gl-department-seed"
+import { SEED_DEPARTMENTS, SEED_EFI_GL_CODES, SEED_NR_CODES, SEED_PEOPLE } from "@/models/gl-department-seed"
 import { Prisma } from "@/prisma/client"
 
 export type GlFieldRow = GlFieldRule & { id: string; departmentIds: string[]; sortOrder: number }
@@ -42,21 +42,13 @@ export async function listGlFieldRows(companyId: string): Promise<GlFieldRow[]> 
 }
 
 export async function getGlBoardData(companyId: string) {
-  const [departments, fields, efi, nrCodes] = await Promise.all([
+  const [departments, fields, nr, efiCodes] = await Promise.all([
     listDepartments(companyId),
     listGlFieldRows(companyId),
-    prisma.efiCode.findMany({
+    prisma.nrCode.findMany({
       where: { userId: companyId },
       orderBy: { code: "asc" },
-      select: {
-        id: true,
-        code: true,
-        name: true,
-        departmentId: true,
-        nrCode: true,
-        ignored: true,
-        department: { select: { code: true } },
-      },
+      select: { id: true, code: true, name: true, efiCode: true, ignored: true },
     }),
     prisma.category.findMany({
       where: { userId: companyId },
@@ -64,20 +56,7 @@ export async function getGlBoardData(companyId: string) {
       select: { code: true, name: true },
     }),
   ])
-  return {
-    departments,
-    fields,
-    efi: efi.map((row) => ({
-      id: row.id,
-      code: row.code,
-      name: row.name,
-      departmentId: row.departmentId,
-      departmentCode: row.department.code,
-      nrCode: row.nrCode,
-      ignored: row.ignored,
-    })),
-    nrCodes,
-  }
+  return { departments, fields, nr, efiCodes }
 }
 
 export async function personDepartments(companyId: string, personId: string): Promise<PersonDepartment[]> {
@@ -174,7 +153,7 @@ export async function renameField(companyId: string, fieldId: string, name: stri
 
   await prisma.$transaction(async (tx) => {
     await tx.glField.update({ where: { id: fieldId }, data: { name } })
-    // Single NR fields share their name with the category cardholders pick in forms.
+    // Single fields share their name with the Essential Flavours category cardholders pick in forms.
     if (!field.combined && field.members.length === 1) {
       await tx.category.updateMany({
         where: { userId: companyId, code: field.members[0].nrCode },
@@ -226,7 +205,7 @@ export async function combineFields(companyId: string, fieldIds: string[], name:
   })
 }
 
-/** Puts a combined field back into one field per NR code, keeping its department visibility. */
+/** Puts a combined field back into one field per code, keeping its department visibility. */
 export async function splitCombinedField(companyId: string, fieldId: string) {
   const rows = await listGlFieldRows(companyId)
   const combined = rows.find((row) => row.id === fieldId)
@@ -261,7 +240,7 @@ export async function splitCombinedField(companyId: string, fieldId: string) {
   })
 }
 
-/** Creates a GL (NR) code. It is not shown to anyone until it is added to a department. */
+/** Creates an Essential Flavours GL code. It is not shown to anyone until it is added to a department. */
 export async function createNrCode(companyId: string, code: string, name: string) {
   const existingField = await prisma.glField.findFirst({ where: { userId: companyId, key: code } })
   if (existingField) throw new Error(`GL code ${code} is already on the board`)
@@ -278,114 +257,144 @@ export async function createNrCode(companyId: string, code: string, name: string
   })
 }
 
-/** Adds every department that has an EFI code for a field's GL code. Existing choices are kept. */
-export async function autoFillFromEfi(companyId: string) {
-  const [rows, efi] = await Promise.all([
-    listGlFieldRows(companyId),
-    prisma.efiCode.findMany({ where: { userId: companyId }, select: { nrCode: true, departmentId: true } }),
-  ])
-  const data: { fieldId: string; departmentId: string }[] = []
-  for (const row of rows) {
-    const wanted = new Set(efi.filter((code) => code.nrCode && row.members.includes(code.nrCode)).map((code) => code.departmentId))
-    for (const departmentId of wanted) {
-      if (!row.departmentIds.includes(departmentId)) data.push({ fieldId: row.id, departmentId })
-    }
-  }
-  if (data.length > 0) {
-    await prisma.glFieldDepartment.createMany({ data, skipDuplicates: true })
-  }
-  return data.length
+// ---------- Network Research codes ----------
+
+const FOUR_DIGITS = /^\d{4}$/
+
+export type NrCodeInput = { code: string; name: string; efiCode: string | null }
+
+function linkedEfi(efiCode: string | null) {
+  const value = efiCode?.trim() || null
+  if (value && !FOUR_DIGITS.test(value)) throw new Error("The GL code must be 4 digits")
+  return value
 }
 
-// ---------- EFI codes ----------
-
-export async function linkEfiCode(companyId: string, efiId: string, nrCode: string | null) {
-  const efi = await prisma.efiCode.findFirst({ where: { id: efiId, userId: companyId } })
-  if (!efi) throw new Error("Not found")
-  if (nrCode) {
-    const clash = await prisma.efiCode.findFirst({
-      where: { userId: companyId, nrCode, departmentId: efi.departmentId, NOT: { id: efiId } },
-    })
-    if (clash) throw new Error(`${clash.code} already covers ${nrCode} for this department`)
+function duplicateNr(error: unknown, code: string): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+    throw new Error(`NR code ${code} already exists`)
   }
-  // Linking a code to a GL code means it is needed, so it is no longer ignored.
-  await prisma.efiCode.update({ where: { id: efiId }, data: { nrCode, ignored: nrCode ? false : efi.ignored } })
+  throw error
 }
 
-export async function createEfiCode(
-  companyId: string,
-  input: { code: string; name: string; departmentId: string; nrCode: string | null }
-) {
-  const department = await prisma.department.findFirst({ where: { id: input.departmentId, userId: companyId } })
-  if (!department) throw new Error("Choose a department")
-  if (input.nrCode) {
-    const clash = await prisma.efiCode.findFirst({
-      where: { userId: companyId, nrCode: input.nrCode, departmentId: input.departmentId },
-    })
-    if (clash) throw new Error(`${clash.code} already covers ${input.nrCode} for this department`)
-  }
+/** Points an NR code at an Essential Flavours code, or clears the link. Linking clears ignored. */
+export async function linkNrCode(companyId: string, nrId: string, efiCode: string | null) {
+  const nr = await prisma.nrCode.findFirst({ where: { id: nrId, userId: companyId } })
+  if (!nr) throw new Error("Not found")
+  const linked = linkedEfi(efiCode)
+  await prisma.nrCode.update({
+    where: { id: nrId },
+    data: { efiCode: linked, ignored: linked ? false : nr.ignored },
+  })
+}
+
+export async function createNrCodeRow(companyId: string, input: NrCodeInput) {
+  const code = input.code.trim()
+  if (!FOUR_DIGITS.test(code)) throw new Error("The NR code must be 4 digits")
+  const efiCode = linkedEfi(input.efiCode)
   try {
-    await prisma.efiCode.create({
-      data: { userId: companyId, code: input.code, name: input.name, departmentId: input.departmentId, nrCode: input.nrCode },
+    await prisma.nrCode.create({
+      data: { userId: companyId, code, name: input.name, efiCode, ignored: false },
     })
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      throw new Error(`EFI code ${input.code} already exists`)
-    }
-    throw error
+    duplicateNr(error, code)
   }
 }
 
-export async function updateEfiCode(
-  companyId: string,
-  efiId: string,
-  input: { code: string; name: string; departmentId: string; nrCode: string | null }
-) {
-  const efi = await prisma.efiCode.findFirst({ where: { id: efiId, userId: companyId } })
-  if (!efi) throw new Error("Not found")
-  const department = await prisma.department.findFirst({ where: { id: input.departmentId, userId: companyId } })
-  if (!department) throw new Error("Choose a department")
-  if (input.nrCode) {
-    const clash = await prisma.efiCode.findFirst({
-      where: { userId: companyId, nrCode: input.nrCode, departmentId: input.departmentId, NOT: { id: efiId } },
-    })
-    if (clash) throw new Error(`${clash.code} already covers ${input.nrCode} for this department`)
-  }
+export async function updateNrCodeRow(companyId: string, nrId: string, input: NrCodeInput) {
+  const nr = await prisma.nrCode.findFirst({ where: { id: nrId, userId: companyId } })
+  if (!nr) throw new Error("Not found")
+  const code = input.code.trim()
+  if (!FOUR_DIGITS.test(code)) throw new Error("The NR code must be 4 digits")
+  const efiCode = linkedEfi(input.efiCode)
   try {
-    await prisma.efiCode.update({
-      where: { id: efiId },
-      data: {
-        code: input.code,
-        name: input.name,
-        departmentId: input.departmentId,
-        nrCode: input.nrCode,
-        ignored: input.nrCode ? false : efi.ignored,
-      },
+    await prisma.nrCode.update({
+      where: { id: nrId },
+      data: { code, name: input.name, efiCode, ignored: efiCode ? false : nr.ignored },
     })
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      throw new Error(`EFI code ${input.code} already exists`)
-    }
-    throw error
+    duplicateNr(error, code)
   }
 }
 
-export async function deleteEfiCode(companyId: string, efiId: string) {
-  const result = await prisma.efiCode.deleteMany({ where: { id: efiId, userId: companyId } })
+export async function deleteNrCode(companyId: string, nrId: string) {
+  const result = await prisma.nrCode.deleteMany({ where: { id: nrId, userId: companyId } })
   if (result.count === 0) throw new Error("Not found")
 }
 
-/** Ignoring is only for codes that are not linked to a GL code. Accounts can restore them at any time. */
-export async function setEfiIgnored(companyId: string, efiId: string, ignored: boolean) {
-  const efi = await prisma.efiCode.findFirst({ where: { id: efiId, userId: companyId } })
-  if (!efi) throw new Error("Not found")
-  if (ignored && efi.nrCode) throw new Error("Unlink this code from its GL code before ignoring it")
-  await prisma.efiCode.update({ where: { id: efiId }, data: { ignored } })
+/** Ignoring is only for NR codes that are not linked to an EFI code. Accounts can restore them at any time. */
+export async function setNrIgnored(companyId: string, nrId: string, ignored: boolean) {
+  const nr = await prisma.nrCode.findFirst({ where: { id: nrId, userId: companyId } })
+  if (!nr) throw new Error("Not found")
+  if (ignored && nr.efiCode) throw new Error("Unlink this code from its GL code before ignoring it")
+  await prisma.nrCode.update({ where: { id: nrId }, data: { ignored } })
 }
 
-// ---------- One-time load from the spreadsheet ----------
+// ---------- Load from the spreadsheet ----------
 
-export async function seedFromSheet(companyId: string) {
+export type SheetLoadSummary = {
+  departments: number
+  nrCodes: number
+  glFields: number
+  peopleMatched: number
+  unmatched: string[]
+}
+
+/** Replaces the GL board and NR list from the workbook. Departments and people are left in place. */
+async function syncCodes(tx: Prisma.TransactionClient, companyId: string) {
+  const departments = await tx.department.findMany({
+    where: { userId: companyId },
+    select: { id: true, code: true },
+  })
+  const departmentId = new Map(departments.map((department) => [department.code, department.id]))
+
+  const existingCodes = new Set(
+    (await tx.category.findMany({ where: { userId: companyId }, select: { code: true } })).map((row) => row.code)
+  )
+  const missing = SEED_EFI_GL_CODES.filter((efi) => !existingCodes.has(efi.code)).map((efi) => {
+    const essential = ESSENTIAL_CATEGORIES.find((category) => category.code === efi.code)
+    return {
+      userId: companyId,
+      code: efi.code,
+      name: essential?.name ?? efi.name,
+      color: essential?.color ?? randomHexColor(),
+      llm_prompt: essential?.llm_prompt ?? efi.name,
+    }
+  })
+  if (missing.length > 0) await tx.category.createMany({ data: missing })
+
+  const fieldIds = (await tx.glField.findMany({ where: { userId: companyId }, select: { id: true } })).map(
+    (field) => field.id
+  )
+  if (fieldIds.length > 0) {
+    await tx.glFieldDepartment.deleteMany({ where: { fieldId: { in: fieldIds } } })
+    await tx.glFieldMember.deleteMany({ where: { fieldId: { in: fieldIds } } })
+  }
+  await tx.glField.deleteMany({ where: { userId: companyId } })
+
+  for (const [index, efi] of SEED_EFI_GL_CODES.entries()) {
+    const field = await tx.glField.create({
+      data: { userId: companyId, key: efi.code, name: efi.name, sortOrder: index },
+    })
+    await tx.glFieldMember.create({ data: { fieldId: field.id, nrCode: efi.code } })
+    const links = efi.departments.flatMap((code) => {
+      const id = departmentId.get(code)
+      return id ? [{ fieldId: field.id, departmentId: id }] : []
+    })
+    if (links.length > 0) await tx.glFieldDepartment.createMany({ data: links })
+  }
+
+  await tx.nrCode.deleteMany({ where: { userId: companyId } })
+  await tx.nrCode.createMany({
+    data: SEED_NR_CODES.map((row) => ({
+      userId: companyId,
+      code: row.code,
+      name: row.name,
+      efiCode: row.efi,
+    })),
+  })
+}
+
+export async function seedFromSheet(companyId: string): Promise<SheetLoadSummary> {
   const existing = await prisma.department.count({ where: { userId: companyId } })
   if (existing > 0) throw new Error("Departments are already set up")
 
@@ -399,46 +408,6 @@ export async function seedFromSheet(companyId: string) {
       })
       const departments = await tx.department.findMany({ where: { userId: companyId }, select: { id: true, code: true } })
       const departmentId = new Map(departments.map((department) => [department.code, department.id]))
-
-      const existingCodes = new Set(
-        (await tx.category.findMany({ where: { userId: companyId }, select: { code: true } })).map((row) => row.code)
-      )
-      const missing = SEED_NR_CODES.filter((nr) => !existingCodes.has(nr.code)).map((nr) => {
-        const essential = ESSENTIAL_CATEGORIES.find((category) => category.code === nr.code)
-        return {
-          userId: companyId,
-          code: nr.code,
-          name: essential?.name ?? nr.name,
-          color: essential?.color ?? randomHexColor(),
-          llm_prompt: essential?.llm_prompt ?? nr.name,
-        }
-      })
-      if (missing.length > 0) await tx.category.createMany({ data: missing })
-
-      await tx.efiCode.createMany({
-        data: SEED_EFI_CODES.map((efi) => ({
-          userId: companyId,
-          code: efi.code,
-          name: efi.name,
-          departmentId: departmentId.get(efi.department) as string,
-          nrCode: efi.nr,
-        })),
-      })
-
-      for (const [index, nr] of SEED_NR_CODES.entries()) {
-        const departmentIds = [
-          ...new Set(
-            SEED_EFI_CODES.filter((efi) => efi.nr === nr.code).map((efi) => departmentId.get(efi.department) as string)
-          ),
-        ]
-        const field = await tx.glField.create({
-          data: { userId: companyId, key: nr.code, name: nr.name, sortOrder: index },
-        })
-        await tx.glFieldMember.create({ data: { fieldId: field.id, nrCode: nr.code } })
-        if (departmentIds.length > 0) {
-          await tx.glFieldDepartment.createMany({ data: departmentIds.map((id) => ({ fieldId: field.id, departmentId: id })) })
-        }
-      }
 
       for (const person of SEED_PEOPLE) {
         const user = await tx.user.findFirst({ where: { employeeCode: person.employeeCode }, select: { id: true } })
@@ -456,15 +425,33 @@ export async function seedFromSheet(companyId: string) {
           skipDuplicates: true,
         })
       }
+
+      await syncCodes(tx, companyId)
     },
     { timeout: 60_000 }
   )
 
   return {
     departments: SEED_DEPARTMENTS.length,
-    efiCodes: SEED_EFI_CODES.length,
-    glFields: SEED_NR_CODES.length,
+    nrCodes: SEED_NR_CODES.length,
+    glFields: SEED_EFI_GL_CODES.length,
     peopleMatched: matchedPeople,
     unmatched,
+  }
+}
+
+/** Replaces the GL board and NR list when departments already exist. People stay as they are. */
+export async function reloadGlCodesFromSheet(companyId: string): Promise<SheetLoadSummary> {
+  const departments = await prisma.department.count({ where: { userId: companyId } })
+  if (departments === 0) throw new Error("Load departments from the sheet first")
+
+  await prisma.$transaction(async (tx) => syncCodes(tx, companyId), { timeout: 60_000 })
+
+  return {
+    departments,
+    nrCodes: SEED_NR_CODES.length,
+    glFields: SEED_EFI_GL_CODES.length,
+    peopleMatched: 0,
+    unmatched: [],
   }
 }

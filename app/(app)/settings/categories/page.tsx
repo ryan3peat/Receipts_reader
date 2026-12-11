@@ -20,7 +20,7 @@ export default async function CategoriesSettingsPage() {
     <div className="space-y-8">
       <SettingsPageHeader
         title="GL codes"
-        description="Choose which GL codes each department sees when claiming. Cardholders only see the GL codes shown to their departments. Accounts map each one to the department's EFI code for SAP."
+        description="Cardholders see Essential Flavours GL codes for their departments. Accounts maintain Network Research (NR) code links to those EFI codes."
       />
       <GlCodesBoard data={board} hasDepartments={departments.length > 0} />
       <Separator />

@@ -18,7 +18,7 @@ type GlResult = { ok: true; patch: GlPatch } | { ok: false; error: string }
 
 /**
  * Works out the GL columns for a saved receipt from the submitted form.
- * Cardholders send a GL field key and optional department splits. Accounts send an NR code directly.
+ * Cardholders send a GL field key and optional department splits. Accounts send an Essential Flavours code directly.
  * Everything is checked here, so the form cannot post a code the cardholder is not allowed to use.
  */
 export async function glPatchFromForm(form: FormData, mode: "create" | "update"): Promise<GlResult> {
@@ -27,7 +27,7 @@ export async function glPatchFromForm(form: FormData, mode: "create" | "update")
   const splitsRaw = String(form.get("departmentSplits") ?? "").trim()
 
   if (actor.effectiveRole === "accounts") {
-    // Accounts choose the NR code themselves. With no split sent, a new receipt starts without one, which
+    // Accounts choose the Essential Flavours code themselves. With no split sent, a new receipt starts without one, which
     // falls back to the cardholder's default department at export. Editing leaves the split alone.
     const patch: GlPatch = { categoryCode: submitted || null }
     if (splitsRaw) {

@@ -11,7 +11,7 @@ import {
   type StatementPurchase,
 } from "@/lib/sap"
 import { prisma } from "@/lib/db"
-import { efiKey, parseSplits } from "@/lib/gl-resolve"
+import { parseSplits } from "@/lib/gl-resolve"
 import { readSplitMode, toSapLineItems } from "@/lib/line-items"
 import {
   syncAllNonExportedTransactionStatuses,
@@ -109,13 +109,9 @@ export async function matchableReceiptsForEmployee(userId: string, employeeId: s
 }
 
 export async function sapCatalog(userId: string, employee: { id: string; employeeCode: string | null }) {
-  const [categories, projects, efiCodes, memberships] = await Promise.all([
+  const [categories, projects, memberships] = await Promise.all([
     prisma.category.findMany({ where: { userId }, select: { code: true, name: true } }),
     prisma.project.findMany({ where: { userId }, select: { code: true, name: true } }),
-    prisma.efiCode.findMany({
-      where: { userId },
-      select: { code: true, name: true, nrCode: true, department: { select: { code: true } } },
-    }),
     prisma.userDepartment.findMany({
       where: { userId: employee.id },
       select: { isDefault: true, department: { select: { code: true } } },
@@ -126,15 +122,8 @@ export async function sapCatalog(userId: string, employee: { id: string; employe
     categories: new Map(categories.map((category) => [category.code, category.name])),
     projects: new Map(projects.map((project) => [project.code, project.name])),
     dimension: employee.employeeCode || "",
-    // Without any EFI codes set up, rows keep their NR codes so exports made before departments still work.
-    efi:
-      efiCodes.length === 0
-        ? undefined
-        : new Map(
-            efiCodes
-              .filter((efi) => efi.nrCode)
-              .map((efi) => [efiKey(efi.nrCode as string, efi.department.code), { code: efi.code, name: efi.name }])
-          ),
+    // Cardholders already store the Essential Flavours code. SAP posts it as-is.
+    efi: undefined,
     defaultDepartment: home?.department.code ?? null,
   }
 }

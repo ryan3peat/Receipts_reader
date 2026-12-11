@@ -6,9 +6,9 @@ export type GlFieldRule = {
   key: string
   name: string
   combined: boolean
-  /** Combined fields only: the NR code to post to, or null when Accounts choose at review. */
+  /** Combined fields only: the EFI code to post to, or null when Accounts choose at review. */
   postCode: string | null
-  /** NR codes behind this field. */
+  /** Essential Flavours codes behind this field. */
   members: string[]
   /** Department codes this field is shown to. */
   departments: string[]
@@ -68,7 +68,7 @@ export function fieldAvailableFor(field: GlFieldRule, departmentCodes: string[])
   return departmentCodes.length > 0 && departmentCodes.every((code) => field.departments.includes(code))
 }
 
-/** The NR code stored on the transaction. Null means Accounts still have to choose it. */
+/** The Essential Flavours code stored on the transaction. Null means Accounts still have to choose it. */
 export function nrCodeForField(field: GlFieldRule): string | null {
   if (!field.combined) return field.members[0] ?? null
   return field.postCode
