@@ -91,7 +91,7 @@ export const OWNER_FIELD_CODES = new Set(["ccUser", "submittedBy"])
 /**
  * Calculated from other data, or read from a relation. Stored only as a column choice, never as receipt data.
  */
-export const COMPUTED_FIELD_CODES = new Set(["netAmountAfterGst", ...OWNER_FIELD_CODES])
+export const COMPUTED_FIELD_CODES = new Set(["netAmountAfterGst", "uploadedAt", ...OWNER_FIELD_CODES])
 
 export const DEFAULT_FIELDS = [
   {
@@ -126,12 +126,22 @@ export const DEFAULT_FIELDS = [
   },
   {
     code: "issuedAt",
-    name: "Issued At",
+    name: "Transaction Date",
     type: "string",
-    llm_prompt: "issued at date (YYYY-MM-DD format)",
+    llm_prompt: "transaction / invoice date (YYYY-MM-DD format)",
     isVisibleInList: true,
     isVisibleInAnalysis: true,
     isRequired: true,
+    isExtra: false,
+  },
+  {
+    code: "uploadedAt",
+    name: "Upload Date",
+    type: "string",
+    llm_prompt: "",
+    isVisibleInList: true,
+    isVisibleInAnalysis: false,
+    isRequired: false,
     isExtra: false,
   },
   {

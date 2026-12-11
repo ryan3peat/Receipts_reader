@@ -36,7 +36,7 @@ describe("bulkSetTransactionStatusAction", () => {
     expect(revalidatePath).not.toHaveBeenCalled()
   })
 
-  it.each(["exported", "matched", "submitted", "reviewed", "approved", "", undefined])(
+  it.each(["exported", "reviewed", "approved", "", undefined])(
     "refuses the status %j, which cannot be set by hand",
     async (status) => {
       const result = await bulkSetTransactionStatusAction(["a"], status as string)
@@ -45,6 +45,13 @@ describe("bulkSetTransactionStatusAction", () => {
       expect(bulkSetTransactionStatus).not.toHaveBeenCalled()
     }
   )
+
+  it.each(["new", "submitted", "matched"] as const)("allows Accounts to set status %s", async (status) => {
+    const result = await bulkSetTransactionStatusAction(["a", "b"], status)
+
+    expect(bulkSetTransactionStatus).toHaveBeenCalledWith(["a", "b"], "company", status)
+    expect(result).toEqual({ success: true, count: 2, skipped: 0 })
+  })
 
   it("updates the selected rows for the company and reports how many were skipped", async () => {
     const result = await bulkSetTransactionStatusAction(["a", "b", "b", "c"], "new")

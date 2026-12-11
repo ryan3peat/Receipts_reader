@@ -26,6 +26,7 @@ import {
 } from "@/lib/line-items"
 import { NetAmountAfterGst } from "@/components/forms/net-amount-after-gst"
 import { FormInput, FormTextarea } from "@/components/forms/simple"
+import { totalAfterManualGst } from "@/lib/gst-total"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ActionState } from "@/lib/actions"
@@ -675,7 +676,22 @@ export default function AnalyzeForm({
                           type="number"
                           step="0.01"
                           value={String((formData as Record<string, unknown>).vat ?? "")}
-                          onChange={(e) => setFormData((prev) => ({ ...prev, vat: e.target.value }))}
+                          onChange={(e) => {
+                            const nextVat = e.target.value
+                            setFormData((prev) => {
+                              const prevRecord = prev as Record<string, unknown>
+                              return {
+                                ...prev,
+                                vat: nextVat,
+                                total: totalAfterManualGst(
+                                  prev.total,
+                                  prevRecord.vat as string | number,
+                                  prevRecord.vat_rate as string | number,
+                                  nextVat
+                                ),
+                              }
+                            })
+                          }}
                           isRequired={fieldMap.vat.isRequired}
                         />
                       ) : (
@@ -839,7 +855,22 @@ export default function AnalyzeForm({
                       type="number"
                       step="0.01"
                       value={String((formData as Record<string, unknown>).vat ?? "")}
-                      onChange={(e) => setFormData((prev) => ({ ...prev, vat: e.target.value }))}
+                      onChange={(e) => {
+                        const nextVat = e.target.value
+                        setFormData((prev) => {
+                          const prevRecord = prev as Record<string, unknown>
+                          return {
+                            ...prev,
+                            vat: nextVat,
+                            total: totalAfterManualGst(
+                              prev.total,
+                              prevRecord.vat as string | number,
+                              prevRecord.vat_rate as string | number,
+                              nextVat
+                            ),
+                          }
+                        })
+                      }}
                       isRequired={fieldMap.vat.isRequired}
                     />
                   ) : (

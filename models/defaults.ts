@@ -111,4 +111,13 @@ export async function ensureDefaultFields(userId: string) {
       },
     })
   }
+
+  // Rename the receipt date column when it still has an old default label.
+  await prisma.field.updateMany({
+    where: { userId, code: "issuedAt", name: { in: ["Issued At", "Invoice Date"] } },
+    data: {
+      name: "Transaction Date",
+      llm_prompt: "transaction / invoice date (YYYY-MM-DD format)",
+    },
+  })
 }

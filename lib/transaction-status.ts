@@ -2,8 +2,8 @@ export const TRANSACTION_STATUSES = ["new", "submitted", "matched", "exported"] 
 
 export type TransactionStatus = (typeof TRANSACTION_STATUSES)[number]
 
-// Matched and Exported are system-set. Accounts can only send a row back to review by hand.
-export const MANUAL_TRANSACTION_STATUSES = ["new"] as const
+// Exported stays system-set. Accounts can hand-set the rest (To Review, Submitted, Matched).
+export const MANUAL_TRANSACTION_STATUSES = ["new", "submitted", "matched"] as const
 
 export type ManualTransactionStatus = (typeof MANUAL_TRANSACTION_STATUSES)[number]
 
