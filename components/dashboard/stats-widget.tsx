@@ -20,7 +20,7 @@ export async function StatsWidget({ filters }: { filters: TransactionFilters }) 
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">Overview</h2>
 
-        <FiltersWidget defaultFilters={filters} defaultRange="last-12-months" />
+        <FiltersWidget defaultFilters={filters} defaultRange="this-year" />
       </div>
 
       {averages && (

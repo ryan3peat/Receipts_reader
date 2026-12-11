@@ -29,6 +29,14 @@ export function useProgress(options: UseProgressOptions = {}) {
     }
   }, [eventSource])
 
+  const stopProgress = () => {
+    if (eventSource) {
+      eventSource.close()
+      setEventSource(null)
+    }
+    setIsLoading(false)
+  }
+
   const startProgress = async (type: string) => {
     setIsLoading(true)
     setProgress(null)
@@ -45,27 +53,27 @@ export function useProgress(options: UseProgressOptions = {}) {
 
       source.onmessage = (event) => {
         try {
-          const progress = JSON.parse(event.data)
-          setProgress(progress)
-          options.onSuccess?.(progress)
+          const next = JSON.parse(event.data)
+          setProgress(next)
+          options.onSuccess?.(next)
 
-          if (progress.current === progress.total && progress.total > 0) {
+          if (next.current === next.total && next.total > 0) {
             source.close()
+            setEventSource(null)
             setIsLoading(false)
           }
         } catch (error) {
           console.error("Failed to parse progress data:", error)
           source.close()
+          setEventSource(null)
           setIsLoading(false)
         }
       }
 
-      source.onerror = (_error) => {
+      // SSE often errors when the tab sleeps or the stream ends; do not treat that as a hard failure mid-export.
+      source.onerror = () => {
         source.close()
-        setIsLoading(false)
-        const err = new Error("Progress tracking failed")
-        console.error("Progress tracking error:", err)
-        options.onError?.(err)
+        setEventSource(null)
       }
 
       return progressId
@@ -81,6 +89,7 @@ export function useProgress(options: UseProgressOptions = {}) {
   return {
     isLoading,
     startProgress,
+    stopProgress,
     progress,
   }
 }
