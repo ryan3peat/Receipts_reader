@@ -35,14 +35,28 @@ export default async function UnsortedPage({
   const { submittedById } = await searchParams
   const [user, actor] = await Promise.all([getCurrentUser(), getActor()])
   const isAccounts = actor.effectiveRole === "accounts"
-  const members = isAccounts ? await listMembers() : []
-  const employee = submittedById ? members.find((member) => member.id === submittedById) : undefined
-  const files = await getUnsortedFiles(user.id, employee?.id)
+  // The file list needs the people first, to check the requested submitter is a real one.
+  const loadFiles = async () => {
+    const members = isAccounts ? await listMembers() : []
+    const employee = submittedById ? members.find((member) => member.id === submittedById) : undefined
+    return { members, employee, files: await getUnsortedFiles(user.id, employee?.id) }
+  }
+  // Nothing else on this page depends on the file list, so it all loads at the same time.
+  const [{ members, employee, files }, departments, byPerson, { options, picker }, projects, currencies, fields, settings] =
+    await Promise.all([
+      loadFiles(),
+      isAccounts ? listDepartments(user.id) : null,
+      isAccounts ? departmentsByPerson(user.id) : null,
+      glFormChoices(actor),
+      getProjects(user.id),
+      getCurrencies(user.id),
+      getFields(user.id),
+      getSettings(user.id),
+    ])
 
   // Accounts confirm whose expense each receipt is and can spread the cost over departments.
   let onBehalf: Omit<OnBehalfChoices, "defaultCcUserId"> | null = null
-  if (isAccounts) {
-    const [departments, byPerson] = await Promise.all([listDepartments(user.id), departmentsByPerson(user.id)])
+  if (departments && byPerson) {
     onBehalf = {
       people: members.map((member) => ({ id: member.id, name: member.name, email: member.email })),
       departments: departments.map((department) => ({ code: department.code, name: department.name })),
@@ -60,12 +74,7 @@ export default async function UnsortedPage({
     if (!uploader || isMasterAdminEmail(uploader.email)) return null
     return uploader.role === "cardholder" || uploader.role === "sales" ? uploader.id : null
   }
-  const { options, picker } = await glFormChoices(actor)
   const categories = options.map((option) => ({ code: option.code, name: option.name, color: option.color }))
-  const projects = await getProjects(user.id)
-  const currencies = await getCurrencies(user.id)
-  const fields = await getFields(user.id)
-  const settings = await getSettings(user.id)
   const analyzeConcurrency = getAnalyzeConcurrency(settings)
   const llmReady = getLLMSettings(settings).providers.some((provider) =>
     provider.provider === "openai_compatible" ? Boolean(provider.baseUrl) : Boolean(provider.apiKey)

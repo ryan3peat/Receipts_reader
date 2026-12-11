@@ -29,8 +29,12 @@ export const viewport: Viewport = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const [user, actor] = await Promise.all([getCurrentUser(), getActor()])
-  await ensureEssentialCatalog(user.id)
-  const [unsortedFilesCount, apps] = await Promise.all([getUnsortedFilesCount(user.id), getApps()])
+  // The catalog check still finishes before any page renders. It just no longer holds up the sidebar count.
+  const [unsortedFilesCount, apps] = await Promise.all([
+    getUnsortedFilesCount(user.id),
+    getApps(),
+    ensureEssentialCatalog(user.id),
+  ])
 
   const userProfile = {
     id: user.id,

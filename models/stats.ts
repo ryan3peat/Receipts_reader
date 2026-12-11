@@ -220,6 +220,8 @@ export const getDetailedTimeSeriesStats = cache(
     const [transactions, categories] = await Promise.all([
       prisma.transaction.findMany({
         where,
+        // The charts only add up amounts, so the text read from each receipt is left behind.
+        omit: { text: true },
         include: {
           category: true,
         },

@@ -305,12 +305,10 @@ export async function latestMissingForEmployee(userId: string, employeeId: strin
         select: { id: true },
       })
     : [{ id: latest.id }]
-  const found = []
-  for (const statement of sameUpload) {
-    const matched = await rematchStatement(statement.id, userId)
-    if (matched) found.push(...matched.lines)
-  }
-  const lines = found
+  // One upload can hold several cards. Each statement only writes its own lines, so they can be matched together.
+  const matched = await Promise.all(sameUpload.map((statement) => rematchStatement(statement.id, userId)))
+  const lines = matched
+    .flatMap((statement) => statement?.lines ?? [])
     .filter((line) => line.kind === "purchase" && !line.transactionId)
     .sort((left, right) => (left.postedOn?.getTime() ?? 0) - (right.postedOn?.getTime() ?? 0))
   return { periodLabel: latest.periodLabel, lines }
