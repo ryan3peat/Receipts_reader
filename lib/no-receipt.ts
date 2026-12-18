@@ -54,11 +54,80 @@ export function noReceiptSaveError(data: object): string | null {
   return parsed.ok ? null : parsed.error
 }
 
-/** A card purchase still needs a receipt until one is attached or the cardholder marks a reason. */
+export function transactionMarkedNoReceipt(extra: unknown): { reason: string; note: string } | null {
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) return null
+  if (normalizeDocumentKind((extra as Record<string, unknown>).documentKind) !== "no_receipt") return null
+  const marked = noReceiptFromExtra(extra)
+  if (!marked.reason) return null
+  return marked
+}
+
+/**
+ * A card purchase still needs a receipt until a real receipt is attached, or a No receipt reason
+ * is accepted. Admin can send a No receipt back to pending, which opens the charge again.
+ */
 export function chargeNeedsReceipt(line: {
   kind: string
   transactionId?: string | null
   noReceiptReason?: string | null
+  receiptPending?: boolean
+  receiptPendingAt?: Date | null
 }) {
-  return line.kind === "purchase" && !line.transactionId && !line.noReceiptReason
+  if (line.kind !== "purchase") return false
+  const pending = Boolean(line.receiptPending || line.receiptPendingAt)
+  const waived = Boolean(line.noReceiptReason) && !pending
+  const realReceipt = Boolean(line.transactionId) && !line.noReceiptReason && !pending
+  return !waived && !realReceipt
+}
+
+export type ReceiptLinkDecision = {
+  transactionId: string | null
+  noReceiptReason: string | null
+  noReceiptNote: string | null
+  receiptPendingAt: Date | null
+}
+
+/** How one statement line should be stored after matching. Admin pending blocks an older No receipt. */
+export function decideReceiptLink(input: {
+  kind: string
+  matchedTransactionId: string | null
+  current: {
+    noReceiptReason: string | null
+    noReceiptNote: string | null
+    receiptPendingAt: Date | null
+  }
+  matched: { updatedAt: Date; extra: unknown } | null
+}): ReceiptLinkDecision {
+  const keep = {
+    transactionId: null as string | null,
+    noReceiptReason: input.current.noReceiptReason,
+    noReceiptNote: input.current.noReceiptNote,
+    receiptPendingAt: input.current.receiptPendingAt,
+  }
+  if (input.kind !== "purchase" || !input.matchedTransactionId) return keep
+  if (!input.matched) {
+    return {
+      transactionId: input.matchedTransactionId,
+      noReceiptReason: null,
+      noReceiptNote: null,
+      receiptPendingAt: null,
+    }
+  }
+
+  const marked = transactionMarkedNoReceipt(input.matched.extra)
+  if (marked) {
+    const pendingAt = input.current.receiptPendingAt
+    const rejected = pendingAt != null && input.matched.updatedAt.getTime() <= pendingAt.getTime()
+    if (rejected) {
+      return { transactionId: null, noReceiptReason: null, noReceiptNote: null, receiptPendingAt: pendingAt }
+    }
+    return {
+      transactionId: input.matchedTransactionId,
+      noReceiptReason: marked.reason,
+      noReceiptNote: marked.note || null,
+      receiptPendingAt: null,
+    }
+  }
+
+  return { transactionId: input.matchedTransactionId, noReceiptReason: null, noReceiptNote: null, receiptPendingAt: null }
 }

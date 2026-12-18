@@ -1,4 +1,4 @@
-import { chargeNeedsReceipt, noReceiptLabel } from "@/lib/no-receipt"
+import { chargeNeedsReceipt, decideReceiptLink, noReceiptLabel } from "@/lib/no-receipt"
 import {
   asDay,
   matchStatementLines,
@@ -206,16 +206,49 @@ export async function rematchStatement(statementId: string, userId: string) {
   const receipts = await matchableReceiptsForEmployee(userId, statement.employeeId)
   const purchases = purchasesFromLines(statement.lines)
   const matches = matchStatementLines(purchases, receipts)
-  const current = new Map(statement.lines.map((line) => [line.id, line.transactionId]))
+  const assignedIds = [...new Set(matches.flatMap((match) => (match.receipt ? [match.receipt.id] : [])))]
+  const saved = assignedIds.length
+    ? await prisma.transaction.findMany({
+        where: { userId, id: { in: assignedIds } },
+        select: { id: true, updatedAt: true, extra: true },
+      })
+    : []
+  const savedById = new Map(saved.map((row) => [row.id, row]))
+  const lineById = new Map(statement.lines.map((line) => [line.id, line]))
   // Only the lines whose receipt changed are written, so opening a page does not rewrite a whole statement.
   const changed = matches.flatMap((match) => {
-    const transactionId = match.line.kind === "purchase" ? match.receipt?.id ?? null : null
-    return current.get(match.line.id) === transactionId ? [] : [{ id: match.line.id, transactionId }]
+    const existing = lineById.get(match.line.id)
+    if (!existing) return []
+    const matchedTransactionId = match.line.kind === "purchase" ? match.receipt?.id ?? null : null
+    const decision = decideReceiptLink({
+      kind: match.line.kind,
+      matchedTransactionId,
+      current: {
+        noReceiptReason: existing.noReceiptReason,
+        noReceiptNote: existing.noReceiptNote,
+        receiptPendingAt: existing.receiptPendingAt,
+      },
+      matched: matchedTransactionId ? savedById.get(matchedTransactionId) ?? null : null,
+    })
+    const same =
+      (existing.transactionId ?? null) === decision.transactionId &&
+      (existing.noReceiptReason ?? null) === decision.noReceiptReason &&
+      (existing.noReceiptNote ?? null) === (decision.noReceiptNote ?? null) &&
+      (existing.receiptPendingAt?.getTime() ?? null) === (decision.receiptPendingAt?.getTime() ?? null)
+    return same ? [] : [{ id: existing.id, ...decision }]
   })
   if (changed.length > 0) {
     await prisma.$transaction(
       changed.map((line) =>
-        prisma.cardStatementLine.update({ where: { id: line.id }, data: { transactionId: line.transactionId } })
+        prisma.cardStatementLine.update({
+          where: { id: line.id },
+          data: {
+            transactionId: line.transactionId,
+            noReceiptReason: line.noReceiptReason,
+            noReceiptNote: line.noReceiptNote,
+            receiptPendingAt: line.receiptPendingAt,
+          },
+        })
       )
     )
   }
@@ -270,7 +303,7 @@ export async function rowsForStatement(statementId: string, userId: string) {
   const rows = statement.lines.flatMap((line) => {
     const purchase = purchasesFromLines([line])[0]
     if (purchase.kind !== "purchase") return []
-    if (!line.transactionId && line.noReceiptReason) {
+    if (line.noReceiptReason && !line.receiptPendingAt) {
       return [sapRowForNoReceipt(purchase, noReceiptLabel(line.noReceiptReason), line.noReceiptNote, catalog.dimension)]
     }
     const receipt = line.transactionId ? byId.get(line.transactionId) : null

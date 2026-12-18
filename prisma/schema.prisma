@@ -289,8 +289,9 @@ model CardStatementLine {
   kind          String
   transactionId   String?      @map("transaction_id") @db.Uuid
   transaction     Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
-  noReceiptReason String?      @map("no_receipt_reason")
-  noReceiptNote   String?      @map("no_receipt_note")
+  noReceiptReason  String?   @map("no_receipt_reason")
+  noReceiptNote    String?   @map("no_receipt_note")
+  receiptPendingAt DateTime? @map("receipt_pending_at")
   createdAt       DateTime     @default(now()) @map("created_at")
 
   @@index([statementId])

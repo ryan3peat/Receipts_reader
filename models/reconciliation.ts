@@ -46,7 +46,10 @@ export async function statementSummaries(
       s.account_number,
       to_char(${lastOn}, 'YYYY-MM') AS month,
       (COUNT(l.id) FILTER (WHERE l.kind = 'purchase'))::int AS purchases,
-      (COUNT(l.id) FILTER (WHERE l.kind = 'purchase' AND l.transaction_id IS NULL AND l.no_receipt_reason IS NULL))::int AS missing
+      (COUNT(l.id) FILTER (WHERE l.kind = 'purchase' AND NOT (
+        (l.no_receipt_reason IS NOT NULL AND l.receipt_pending_at IS NULL)
+        OR (l.transaction_id IS NOT NULL AND l.no_receipt_reason IS NULL AND l.receipt_pending_at IS NULL)
+      )))::int AS missing
     FROM card_statements s
     JOIN users u ON u.id = s.employee_id
     LEFT JOIN card_statement_lines l ON l.statement_id = s.id
@@ -74,6 +77,7 @@ export type DetailLine = {
   hasReceipt: boolean
   noReceiptReason: string | null
   noReceiptNote: string | null
+  receiptPending: boolean
 }
 
 export type GroupDetail = {
@@ -104,6 +108,7 @@ export async function groupDetail(userId: string, statementIds: string[]): Promi
         hasReceipt: Boolean(line.transactionId),
         noReceiptReason: line.noReceiptReason,
         noReceiptNote: line.noReceiptNote,
+        receiptPending: line.receiptPendingAt != null,
       })
     }
   }
