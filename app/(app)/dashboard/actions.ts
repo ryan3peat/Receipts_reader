@@ -26,7 +26,7 @@ export async function markNoReceiptAction(
 
   await prisma.cardStatementLine.update({
     where: { id: line.id },
-    data: { noReceiptReason: parsed.reason, noReceiptNote: parsed.note },
+    data: { noReceiptReason: parsed.reason, noReceiptNote: parsed.note, receiptPendingAt: null },
   })
 
   revalidatePath("/dashboard")

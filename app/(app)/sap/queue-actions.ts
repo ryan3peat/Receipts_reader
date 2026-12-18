@@ -2,6 +2,9 @@
 
 import { requireAccounts } from "@/lib/access"
 import { getCurrentUser } from "@/lib/auth"
+import { prisma } from "@/lib/db"
+import { transactionMarkedNoReceipt } from "@/lib/no-receipt"
+import { syncTransactionStatusesFromMatches } from "@/lib/sync-transaction-match-status"
 import {
   GREEN_ABOVE_SETTING,
   RED_BELOW_SETTING,
@@ -64,4 +67,35 @@ export async function saveThresholdsAction(
   await updateSettings(user.id, GREEN_ABOVE_SETTING, String(greenAbove))
   revalidatePath("/sap")
   return { success: true, thresholds: { redBelow, greenAbove } }
+}
+
+/** Send a No receipt charge back to the cardholder. A real attached receipt is left alone. */
+export async function markChargePendingAction(lineId: string): Promise<{ success: true } | Failure> {
+  const gate = await requireAccounts()
+  if (!gate.ok) return { success: false, error: gate.error }
+  if (!UUID.test(lineId)) return { success: false, error: "That charge could not be found" }
+
+  const user = await getCurrentUser()
+  const line = await prisma.cardStatementLine.findFirst({
+    where: { id: lineId, statement: { userId: user.id } },
+    select: { id: true, transactionId: true, transaction: { select: { extra: true } } },
+  })
+  if (!line) return { success: false, error: "That charge could not be found" }
+  const marked = line.transaction ? transactionMarkedNoReceipt(line.transaction.extra) : null
+  if (line.transactionId && !marked) return { success: false, error: "This charge has a receipt attached." }
+
+  await prisma.cardStatementLine.update({
+    where: { id: line.id },
+    data: {
+      receiptPendingAt: new Date(),
+      noReceiptReason: null,
+      noReceiptNote: null,
+      ...(marked ? { transactionId: null } : {}),
+    },
+  })
+  if (marked && line.transactionId) await syncTransactionStatusesFromMatches(user.id, [line.transactionId])
+
+  revalidatePath("/sap")
+  revalidatePath("/dashboard")
+  return { success: true }
 }

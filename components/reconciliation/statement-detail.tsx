@@ -11,10 +11,11 @@ import {
   type Group,
   type Thresholds,
 } from "@/lib/reconciliation"
-import { noReceiptLabel } from "@/lib/no-receipt"
+import { markChargePendingAction } from "@/app/(app)/sap/queue-actions"
+import { chargeNeedsReceipt, noReceiptLabel } from "@/lib/no-receipt"
 import { cn, formatCurrency } from "@/lib/utils"
-import type { GroupDetail } from "@/models/reconciliation"
-import { useState } from "react"
+import type { DetailLine, GroupDetail } from "@/models/reconciliation"
+import { useState, useTransition } from "react"
 import { CompletionBar, LEVEL_TEXT, LevelDot } from "./status"
 
 export type DetailState = GroupDetail | "error" | undefined
@@ -22,6 +23,47 @@ export type DetailState = GroupDetail | "error" | undefined
 function cardEnding(card: string) {
   const digits = card.replace(/\D/g, "")
   return digits ? `\u2022\u2022${digits.slice(-4)}` : ""
+}
+
+function openCharge(line: DetailLine) {
+  return chargeNeedsReceipt({
+    kind: "purchase",
+    transactionId: line.hasReceipt ? "attached" : null,
+    noReceiptReason: line.noReceiptReason,
+    receiptPending: line.receiptPending,
+  })
+}
+
+function completedWithoutReceipt(line: DetailLine) {
+  return Boolean(line.noReceiptReason) && !line.receiptPending
+}
+
+function MarkPendingButton({ lineId, onDone }: { lineId: string; onDone: () => void }) {
+  const [pending, start] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={pending}
+        onClick={() => {
+          setError(null)
+          start(async () => {
+            const result = await markChargePendingAction(lineId)
+            if (!result.success) {
+              setError(result.error)
+              return
+            }
+            onDone()
+          })
+        }}
+      >
+        {pending ? "Saving" : "Mark pending"}
+      </Button>
+      {error ? <span className="text-xs text-red-600">{error}</span> : null}
+    </span>
+  )
 }
 
 function day(value: string | null) {
@@ -54,10 +96,8 @@ export function StatementDetail({
   const level = levelFor(purchases, missing, thresholds)
   const percent = completionPercent(purchases, missing)
   const filter = choice ?? (missing > 0 ? "missing" : "all")
-  const needsReceipt = (line: { hasReceipt: boolean; noReceiptReason: string | null }) =>
-    !line.hasReceipt && !line.noReceiptReason
-  const lines = ready ? (filter === "missing" ? ready.lines.filter(needsReceipt) : ready.lines) : []
-  const waived = ready ? ready.lines.filter((line) => !line.hasReceipt && line.noReceiptReason).length : 0
+  const lines = ready ? (filter === "missing" ? ready.lines.filter(openCharge) : ready.lines) : []
+  const waived = ready ? ready.lines.filter(completedWithoutReceipt).length : 0
   const multiple = group.statementIds.length > 1
   const attached = purchases - missing
   const receiptsHref = `/sap/export-receipts?ids=${encodeURIComponent(group.statementIds.join(","))}${
@@ -116,7 +156,7 @@ export function StatementDetail({
         <p className="text-sm text-muted-foreground">
           {missing === 0
             ? waived > 0
-              ? "Every charge has a receipt or was marked as not needing one."
+              ? "Every charge has a receipt or was marked as not needing one. Mark pending asks the cardholder to find the receipt."
               : "All receipts are attached."
             : `${missing} unmatched purchase${missing === 1 ? "" : "s"} will be highlighted in the sheet. Export is unlocked for testing.`}
         </p>
@@ -159,25 +199,34 @@ export function StatementDetail({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {lines.map((line) => (
-                  <TableRow key={line.id} className={needsReceipt(line) ? "bg-red-50" : undefined}>
-                    <TableCell className="whitespace-nowrap">{day(line.postedOn)}</TableCell>
-                    <TableCell>{line.narrative}</TableCell>
-                    <TableCell className="text-right whitespace-nowrap">{formatCurrency(line.amountCents, "AUD")}</TableCell>
+                {lines.map((line) => {
+                  const completed = completedWithoutReceipt(line)
+                  const struck = completed ? "line-through" : undefined
+                  return (
+                  <TableRow key={line.id} className={openCharge(line) ? "bg-red-50" : undefined}>
+                    <TableCell className={cn("whitespace-nowrap", struck)}>{day(line.postedOn)}</TableCell>
+                    <TableCell className={struck}>{line.narrative}</TableCell>
+                    <TableCell className={cn("text-right whitespace-nowrap", struck)}>
+                      {formatCurrency(line.amountCents, "AUD")}
+                    </TableCell>
                     <TableCell>
-                      {line.hasReceipt ? (
-                        <span className="text-muted-foreground">Attached</span>
-                      ) : line.noReceiptReason ? (
-                        <span className="text-muted-foreground">
-                          No receipt: {noReceiptLabel(line.noReceiptReason)}
-                          {line.noReceiptNote ? ` (${line.noReceiptNote})` : ""}
+                      {completed ? (
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          <span className="text-muted-foreground line-through">
+                            Completed, No receipt: {noReceiptLabel(line.noReceiptReason)}
+                            {line.noReceiptNote ? ` (${line.noReceiptNote})` : ""}
+                          </span>
+                          <MarkPendingButton lineId={line.id} onDone={onRetry} />
                         </span>
+                      ) : line.hasReceipt && !line.receiptPending ? (
+                        <span className="text-muted-foreground">Attached</span>
                       ) : (
                         <span className="font-medium text-red-600">Missing</span>
                       )}
                     </TableCell>
                   </TableRow>
-                ))}
+                  )
+                })}
               </TableBody>
             </Table>
           </div>
