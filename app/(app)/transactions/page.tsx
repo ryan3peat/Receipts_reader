@@ -51,7 +51,7 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
 
   return (
     <>
-      <header className="flex flex-wrap items-center justify-between gap-2 mb-8">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex flex-row gap-3 md:gap-5">
           <span className="text-3xl font-bold tracking-tight">Transactions</span>
           <span className="text-3xl tracking-tight opacity-20">{total}</span>

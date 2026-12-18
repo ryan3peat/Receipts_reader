@@ -489,7 +489,8 @@ export function TransactionList({
       >
         <Table
           containerRef={tableScrollRef}
-          containerClassName="max-h-[min(70vh,calc(100vh-14rem))]"
+          // Fill the remaining viewport so the bordered table reaches the bottom of the window.
+          containerClassName="h-[calc(100svh-16rem)] md:h-[calc(100svh-13rem)]"
         >
           <TableHeader>
             <TableRow>
