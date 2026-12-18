@@ -5,14 +5,14 @@ import { netAmountAfterGstCents } from "@/lib/sap"
  * Typing zero clears the 10% rate so the net amount becomes the whole total.
  * A positive amount replaces the stored GST and leaves the rate alone.
  */
-export function gstAmountKeepingTotal<T extends { vat_rate?: unknown }>(prev: T, nextVat: string): T {
+export function gstAmountKeepingTotal<T extends object>(prev: T, nextVat: string): T {
   const amount = Number(nextVat)
   const cleared = nextVat.trim() === "" || (Number.isFinite(amount) && amount === 0)
   return {
     ...prev,
     vat: nextVat,
     ...(cleared ? { vat_rate: "0" } : {}),
-  }
+  } as T
 }
 
 /**
