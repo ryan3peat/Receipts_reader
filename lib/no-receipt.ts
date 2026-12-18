@@ -47,13 +47,10 @@ export function noReceiptFromExtra(extra: unknown): { reason: string; note: stri
 }
 
 /** Empty when the document is not marked No receipt, otherwise the reason error. */
-export function noReceiptSaveError(data: {
-  documentKind?: unknown
-  noReceiptReason?: unknown
-  noReceiptNote?: unknown
-}): string | null {
-  if (normalizeDocumentKind(data.documentKind) !== "no_receipt") return null
-  const parsed = parseNoReceipt(data.noReceiptReason, data.noReceiptNote)
+export function noReceiptSaveError(data: object): string | null {
+  const bag = data as { documentKind?: unknown; noReceiptReason?: unknown; noReceiptNote?: unknown }
+  if (normalizeDocumentKind(bag.documentKind) !== "no_receipt") return null
+  const parsed = parseNoReceipt(bag.noReceiptReason, bag.noReceiptNote)
   return parsed.ok ? null : parsed.error
 }
 
