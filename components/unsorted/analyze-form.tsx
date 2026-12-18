@@ -26,7 +26,7 @@ import {
 } from "@/lib/line-items"
 import { NetAmountAfterGst } from "@/components/forms/net-amount-after-gst"
 import { FormInput, FormTextarea } from "@/components/forms/simple"
-import { totalAfterManualGst } from "@/lib/gst-total"
+import { gstAmountKeepingTotal } from "@/lib/gst-total"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ActionState } from "@/lib/actions"
@@ -138,9 +138,9 @@ export default function AnalyzeForm({
   }, [fields])
 
   const allExtraFields = useMemo(() => fields.filter((field) => field.isExtra), [fields])
-  // GST amount is edited in the financials row; keep other extras (e.g. GST rate) below.
+  // GST amount is edited in the financials row. The rate stays 10 or 0 and is not shown.
   const extraFields = useMemo(
-    () => allExtraFields.filter((field) => field.code !== "documentKind" && field.code !== "vat"),
+    () => allExtraFields.filter((field) => field.code !== "documentKind" && field.code !== "vat" && field.code !== "vat_rate"),
     [allExtraFields]
   )
   const initialFormState = useMemo(() => {
@@ -678,19 +678,7 @@ export default function AnalyzeForm({
                           value={String((formData as Record<string, unknown>).vat ?? "")}
                           onChange={(e) => {
                             const nextVat = e.target.value
-                            setFormData((prev) => {
-                              const prevRecord = prev as Record<string, unknown>
-                              return {
-                                ...prev,
-                                vat: nextVat,
-                                total: totalAfterManualGst(
-                                  prev.total,
-                                  prevRecord.vat as string | number,
-                                  prevRecord.vat_rate as string | number,
-                                  nextVat
-                                ),
-                              }
-                            })
+                            setFormData((prev) => gstAmountKeepingTotal(prev, nextVat))
                           }}
                           isRequired={fieldMap.vat.isRequired}
                         />
@@ -857,19 +845,7 @@ export default function AnalyzeForm({
                       value={String((formData as Record<string, unknown>).vat ?? "")}
                       onChange={(e) => {
                         const nextVat = e.target.value
-                        setFormData((prev) => {
-                          const prevRecord = prev as Record<string, unknown>
-                          return {
-                            ...prev,
-                            vat: nextVat,
-                            total: totalAfterManualGst(
-                              prev.total,
-                              prevRecord.vat as string | number,
-                              prevRecord.vat_rate as string | number,
-                              nextVat
-                            ),
-                          }
-                        })
+                        setFormData((prev) => gstAmountKeepingTotal(prev, nextVat))
                       }}
                       isRequired={fieldMap.vat.isRequired}
                     />
@@ -995,6 +971,11 @@ export default function AnalyzeForm({
         )}
 
         <div className="hidden">
+          <input
+            type="hidden"
+            name="vat_rate"
+            value={String((formData as Record<string, unknown>).vat_rate ?? "")}
+          />
           <input type="text" name="items" value={JSON.stringify(formData.items)} readOnly />
           <input
             type="text"
