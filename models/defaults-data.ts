@@ -18,7 +18,8 @@ RULES:
 - On Woolworths or IGA supermarket receipts and PDF statements, line items marked with an asterisk (*) have 10% GST (set hasGst: true). On Coles receipts and PDF statements, line items marked with a percent sign (%) next to the item have 10% GST (set hasGst: true). Items without those markers are GST-free (set hasGst: false). Keep the * or % marker in the item name and calculate total vat from the GST-applicable items (each taxable item's price / 11).
 - If an image contains both an itemized receipt/tax invoice and its matching EFTPOS or credit card payment slip for the same purchase (same merchant, date, or total), treat them as ONE transaction and leave receipts empty.
 - documentKind must be exactly one of: invoice, receipt, payment_confirmation.
-- If you cannot find a value, leave it blank. Never make up a merchant, date, amount, or GL code.
+- invoiceNumber is the invoice or receipt number printed on the document. Leave it blank when there is no number. Do not use an ABN, card number, or account number.
+- If you cannot find a value, leave it blank. Never make up a merchant, date, amount, invoice number, or GL code.
 - Return only one object`
 
 export const DEFAULT_SETTINGS = [
@@ -249,6 +250,17 @@ export const DEFAULT_FIELDS = [
     name: "GST Amount",
     type: "number",
     llm_prompt: "GST amount in the receipt currency. Use 0 when the receipt is GST-free.",
+    isVisibleInList: false,
+    isVisibleInAnalysis: true,
+    isRequired: false,
+    isExtra: true,
+  },
+  {
+    code: "invoiceNumber",
+    name: "Invoice Number",
+    type: "string",
+    llm_prompt:
+      "Invoice, receipt, or tax invoice number printed on this document. Copy it exactly, including letters. Return an empty string when there is no number. Do not use an ABN, card number, account number, or a date.",
     isVisibleInList: false,
     isVisibleInAnalysis: true,
     isRequired: false,

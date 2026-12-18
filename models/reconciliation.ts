@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db"
+import { chargeNeedsReceipt } from "@/lib/no-receipt"
 import { type StatementSummary } from "@/lib/reconciliation"
 import { rematchStatement } from "@/models/statements"
 import { Prisma } from "@/prisma/client"
@@ -45,7 +46,7 @@ export async function statementSummaries(
       s.account_number,
       to_char(${lastOn}, 'YYYY-MM') AS month,
       (COUNT(l.id) FILTER (WHERE l.kind = 'purchase'))::int AS purchases,
-      (COUNT(l.id) FILTER (WHERE l.kind = 'purchase' AND l.transaction_id IS NULL))::int AS missing
+      (COUNT(l.id) FILTER (WHERE l.kind = 'purchase' AND l.transaction_id IS NULL AND l.no_receipt_reason IS NULL))::int AS missing
     FROM card_statements s
     JOIN users u ON u.id = s.employee_id
     LEFT JOIN card_statement_lines l ON l.statement_id = s.id
@@ -71,6 +72,8 @@ export type DetailLine = {
   narrative: string
   amountCents: number
   hasReceipt: boolean
+  noReceiptReason: string | null
+  noReceiptNote: string | null
 }
 
 export type GroupDetail = {
@@ -85,11 +88,13 @@ export type GroupDetail = {
  */
 export async function groupDetail(userId: string, statementIds: string[]): Promise<GroupDetail> {
   const lines: DetailLine[] = []
+  let missing = 0
   for (const statementId of statementIds) {
     const statement = await rematchStatement(statementId, userId)
     if (!statement) continue
     for (const line of statement.lines) {
       if (line.kind !== "purchase") continue
+      if (chargeNeedsReceipt(line)) missing += 1
       lines.push({
         id: line.id,
         statementId,
@@ -97,9 +102,11 @@ export async function groupDetail(userId: string, statementIds: string[]): Promi
         narrative: line.narrative,
         amountCents: line.amount,
         hasReceipt: Boolean(line.transactionId),
+        noReceiptReason: line.noReceiptReason,
+        noReceiptNote: line.noReceiptNote,
       })
     }
   }
   lines.sort((left, right) => (left.postedOn ?? "").localeCompare(right.postedOn ?? ""))
-  return { purchases: lines.length, missing: lines.filter((line) => !line.hasReceipt).length, lines }
+  return { purchases: lines.length, missing, lines }
 }

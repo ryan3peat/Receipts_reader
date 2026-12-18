@@ -948,3 +948,26 @@ export function sapRowsForReceipts(receipts: SapReceipt[], catalog: Catalog): Sa
 export function missingPurchases(matches: StatementMatch[]) {
   return matches.filter((match) => match.line.kind === "purchase" && !match.receipt)
 }
+
+/** A card charge the cardholder closed without a file. The amount stays on the sheet, without the missing-receipt highlight. */
+export function sapRowForNoReceipt(
+  line: Pick<StatementPurchase, "postedOn" | "narrative" | "amountCents">,
+  reasonLabel: string,
+  note: string | null,
+  dimension: string
+): SapRow {
+  return {
+    date: line.postedOn,
+    narrative: line.narrative,
+    description: `No receipt: ${reasonLabel}`,
+    glCode: "",
+    glName: "",
+    project: "",
+    gstCode: "",
+    gstAmountCents: 0,
+    amountCents: line.amountCents,
+    dimension,
+    note: note || "Cardholder marked this charge as not needing a receipt. Amount is the card charge, GST unknown.",
+    missing: false,
+  }
+}

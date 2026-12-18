@@ -9,6 +9,7 @@ import {
   parseStatementOutput,
   netAmountAfterGstCents,
   resolveVatCents,
+  sapRowForNoReceipt,
   sapRowsForReceipts,
   sapRowsForStatement,
   type SapReceipt,
@@ -307,6 +308,20 @@ describe("matchStatementLines", () => {
     expect(rows[0].missing).toBe(true)
     expect(rows[0].description).toBe("MISSING RECEIPT")
     expect(rows[0].dimension).toBe("ANNMAD")
+  })
+
+  it("keeps a waived charge on the sheet without the missing-receipt highlight", () => {
+    const row = sapRowForNoReceipt(
+      { postedOn: "2026-11-10", narrative: "SANDS HOTEL CARRUM DOWNS", amountCents: 10000 },
+      "Refund",
+      null,
+      "SIMON"
+    )
+    expect(row.missing).toBe(false)
+    expect(row.description).toBe("No receipt: Refund")
+    expect(row.amountCents).toBe(10000)
+    expect(row.dimension).toBe("SIMON")
+    expect(row.note).toContain("not needing a receipt")
   })
 
   it("expands 2210 or 2211 entertainment receipts into FBT 50-50 SAP rows", () => {

@@ -1,0 +1,45 @@
+export const NO_RECEIPT_REASONS = ["refund", "tolls", "transaction_fee", "lost_receipt", "other"] as const
+
+export type NoReceiptReason = (typeof NO_RECEIPT_REASONS)[number]
+
+export const NO_RECEIPT_LABELS: Record<NoReceiptReason, string> = {
+  refund: "Refund",
+  tolls: "Tolls",
+  transaction_fee: "Transaction Fee",
+  lost_receipt: "Lost Receipt",
+  other: "Other",
+}
+
+const NOTE_MAX = 200
+
+export function isNoReceiptReason(value: unknown): value is NoReceiptReason {
+  return typeof value === "string" && (NO_RECEIPT_REASONS as readonly string[]).includes(value)
+}
+
+export function noReceiptLabel(reason: string | null | undefined): string {
+  if (!reason) return ""
+  return isNoReceiptReason(reason) ? NO_RECEIPT_LABELS[reason] : reason
+}
+
+export function parseNoReceipt(
+  reason: unknown,
+  note: unknown
+): { ok: true; reason: NoReceiptReason; note: string | null } | { ok: false; error: string } {
+  if (!isNoReceiptReason(reason)) return { ok: false, error: "Choose a reason." }
+  const typed = typeof note === "string" ? note.trim() : ""
+  if (reason === "other") {
+    if (!typed) return { ok: false, error: "Type the reason." }
+    if (typed.length > NOTE_MAX) return { ok: false, error: "Reason must be 200 characters or fewer." }
+    return { ok: true, reason, note: typed }
+  }
+  return { ok: true, reason, note: null }
+}
+
+/** A card purchase still needs a receipt until one is attached or the cardholder marks a reason. */
+export function chargeNeedsReceipt(line: {
+  kind: string
+  transactionId?: string | null
+  noReceiptReason?: string | null
+}) {
+  return line.kind === "purchase" && !line.transactionId && !line.noReceiptReason
+}

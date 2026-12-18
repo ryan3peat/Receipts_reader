@@ -11,6 +11,7 @@ import {
   type Group,
   type Thresholds,
 } from "@/lib/reconciliation"
+import { noReceiptLabel } from "@/lib/no-receipt"
 import { cn, formatCurrency } from "@/lib/utils"
 import type { GroupDetail } from "@/models/reconciliation"
 import { useState } from "react"
@@ -53,7 +54,10 @@ export function StatementDetail({
   const level = levelFor(purchases, missing, thresholds)
   const percent = completionPercent(purchases, missing)
   const filter = choice ?? (missing > 0 ? "missing" : "all")
-  const lines = ready ? (filter === "missing" ? ready.lines.filter((line) => !line.hasReceipt) : ready.lines) : []
+  const needsReceipt = (line: { hasReceipt: boolean; noReceiptReason: string | null }) =>
+    !line.hasReceipt && !line.noReceiptReason
+  const lines = ready ? (filter === "missing" ? ready.lines.filter(needsReceipt) : ready.lines) : []
+  const waived = ready ? ready.lines.filter((line) => !line.hasReceipt && line.noReceiptReason).length : 0
   const multiple = group.statementIds.length > 1
   const attached = purchases - missing
   const receiptsHref = `/sap/export-receipts?ids=${encodeURIComponent(group.statementIds.join(","))}${
@@ -111,7 +115,9 @@ export function StatementDetail({
         </div>
         <p className="text-sm text-muted-foreground">
           {missing === 0
-            ? "All receipts are attached."
+            ? waived > 0
+              ? "Every charge has a receipt or was marked as not needing one."
+              : "All receipts are attached."
             : `${missing} unmatched purchase${missing === 1 ? "" : "s"} will be highlighted in the sheet. Export is unlocked for testing.`}
         </p>
       </div>
@@ -154,13 +160,18 @@ export function StatementDetail({
               </TableHeader>
               <TableBody>
                 {lines.map((line) => (
-                  <TableRow key={line.id} className={line.hasReceipt ? undefined : "bg-red-50"}>
+                  <TableRow key={line.id} className={needsReceipt(line) ? "bg-red-50" : undefined}>
                     <TableCell className="whitespace-nowrap">{day(line.postedOn)}</TableCell>
                     <TableCell>{line.narrative}</TableCell>
                     <TableCell className="text-right whitespace-nowrap">{formatCurrency(line.amountCents, "AUD")}</TableCell>
                     <TableCell>
                       {line.hasReceipt ? (
                         <span className="text-muted-foreground">Attached</span>
+                      ) : line.noReceiptReason ? (
+                        <span className="text-muted-foreground">
+                          No receipt: {noReceiptLabel(line.noReceiptReason)}
+                          {line.noReceiptNote ? ` (${line.noReceiptNote})` : ""}
+                        </span>
                       ) : (
                         <span className="font-medium text-red-600">Missing</span>
                       )}

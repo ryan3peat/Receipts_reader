@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react"
 import { format } from "date-fns"
 import { ActionState } from "@/lib/actions"
+import { invoiceNumberOf } from "@/lib/invoice-number"
 import { Transaction } from "@/prisma/client"
 import { useEffect, useState } from "react"
 
@@ -53,8 +54,9 @@ export function DuplicateModal({
             Duplicate Transaction Detected
           </DialogTitle>
           <DialogDescription className="text-base">
-            We found an existing transaction in your database that matches the date, amount, and merchant of this new
-            entry. What would you like to do?
+            {duplicateData.match === "invoice"
+              ? `Invoice ${invoiceNumberOf(newData) || invoiceNumberOf(existingData)} is already saved. What would you like to do?`
+              : "We found an existing transaction that matches the date, amount, and merchant of this new entry. What would you like to do?"}
           </DialogDescription>
         </DialogHeader>
 
@@ -84,6 +86,12 @@ export function DuplicateModal({
                   {(Number(existingData.total || 0) / 100).toFixed(2)} {existingData.currencyCode}
                 </span>
               </div>
+              {invoiceNumberOf(existingData) && (
+                <div className="flex justify-between border-b pb-1">
+                  <span className="text-muted-foreground">Invoice</span>
+                  <span className="font-medium">{invoiceNumberOf(existingData)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Type</span>
                 <span className="capitalize">{existingData.type}</span>
@@ -118,6 +126,12 @@ export function DuplicateModal({
                   {(Number(newData.total || 0) / 100).toFixed(2)} {(newData.currencyCode as string) || ""}
                 </span>
               </div>
+              {invoiceNumberOf(newData) && (
+                <div className="flex justify-between border-b pb-1">
+                  <span className="text-muted-foreground">Invoice</span>
+                  <span className="font-medium">{invoiceNumberOf(newData)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Type</span>
                 <span className="capitalize">{(newData.type as string) || "N/A"}</span>

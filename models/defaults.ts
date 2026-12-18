@@ -120,4 +120,19 @@ export async function ensureDefaultFields(userId: string) {
       llm_prompt: "transaction / invoice date (YYYY-MM-DD format)",
     },
   })
+
+  // Ask for the invoice number on the analyse prompt when that rule is not there yet.
+  const prompt = await prisma.setting.findUnique({
+    where: { userId_code: { userId, code: "prompt_analyse_new_file" } },
+    select: { value: true },
+  })
+  const invoiceRule =
+    "- invoiceNumber is the invoice or receipt number printed on the document. Leave it blank when there is no number. Do not use an ABN, card number, or account number.\n"
+  const blankRule = "- If you cannot find a value, leave it blank."
+  if (prompt?.value && !prompt.value.includes("invoiceNumber") && prompt.value.includes(blankRule)) {
+    await prisma.setting.update({
+      where: { userId_code: { userId, code: "prompt_analyse_new_file" } },
+      data: { value: prompt.value.replace(blankRule, `${invoiceRule}${blankRule}`) },
+    })
+  }
 }

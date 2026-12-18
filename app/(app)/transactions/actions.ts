@@ -59,16 +59,17 @@ export async function createTransactionAction(
 
     // --- Perform the deduplication check FIRST ---
     if (!forceSave) {
-      const existingTransaction = await findDuplicateTransaction(user.id, transactionData)
+      const duplicate = await findDuplicateTransaction(user.id, transactionData)
 
-      if (existingTransaction) {
+      if (duplicate) {
         return {
           success: false,
           error: "DUPLICATE_FOUND",
           duplicateData: {
-            existingTransaction: existingTransaction,
+            existingTransaction: duplicate.transaction,
             newTransactionData: transactionData,
             resumeIndex: 0,
+            match: duplicate.match,
           },
         }
       }
