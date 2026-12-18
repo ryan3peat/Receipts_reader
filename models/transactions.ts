@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/db"
 import type { DepartmentSplit } from "@/lib/gl-resolve"
+import { normalizeDocumentKind } from "@/lib/document-kind"
 import { normalizeInvoiceNumber } from "@/lib/invoice-number"
+import { parseNoReceipt } from "@/lib/no-receipt"
 import { COMPUTED_FIELD_CODES } from "@/models/defaults-data"
 import {
   isTransactionStatus,
@@ -436,6 +438,14 @@ const splitTransactionDataExtraFields = async (
 
   const invoiceNumber = normalizeInvoiceNumber(extra.invoiceNumber)
   if (invoiceNumber) extra.invoiceNumberKey = invoiceNumber
+
+  if (normalizeDocumentKind(extra.documentKind ?? data.documentKind) === "no_receipt") {
+    const marked = parseNoReceipt(data.noReceiptReason, data.noReceiptNote)
+    if (marked.ok) {
+      extra.noReceiptReason = marked.reason
+      if (marked.note) extra.noReceiptNote = marked.note
+    }
+  }
 
   return { standard, extra: extra as Prisma.InputJsonValue }
 }

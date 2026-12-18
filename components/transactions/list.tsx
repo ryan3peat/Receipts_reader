@@ -2,6 +2,7 @@
 
 import { BulkActionsMenu } from "@/components/transactions/bulk-actions"
 import { DocumentKindTag } from "@/components/transactions/document-kind-tag"
+import { noReceiptFromExtra } from "@/lib/no-receipt"
 import { TransactionsPendingSurface, useTransactionsPush } from "@/components/transactions/nav-pending"
 import { TransactionStatusSelect } from "@/components/transactions/status-select"
 import { Badge } from "@/components/ui/badge"
@@ -206,7 +207,8 @@ export const standardFieldRenderers: Record<string, FieldRenderer> = {
         extra && typeof extra === "object" && !Array.isArray(extra)
           ? (extra as Record<string, unknown>).documentKind
           : undefined
-      return <DocumentKindTag value={value} />
+      const marked = noReceiptFromExtra(extra)
+      return <DocumentKindTag value={value} reason={marked.reason} note={marked.note} />
     },
   },
   netAmountAfterGst: {

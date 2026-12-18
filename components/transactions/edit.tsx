@@ -4,7 +4,7 @@ import { deleteTransactionAction, saveTransactionAction } from "@/app/(app)/tran
 import ToolWindow from "@/components/agents/tool-window"
 import { FormError } from "@/components/forms/error"
 import { FormSelectCategory } from "@/components/forms/select-category"
-import { DocumentKindTag } from "@/components/transactions/document-kind-tag"
+import { DocumentClassField } from "@/components/transactions/document-class-field"
 import { GlDepartmentPicker } from "@/components/transactions/gl-department-picker"
 import { LineItemsEditor } from "@/components/transactions/line-items-editor"
 import { FormSelectCurrency } from "@/components/forms/select-currency"
@@ -16,6 +16,7 @@ import { TransactionStatusSelect } from "@/components/transactions/status-select
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { isFieldShownInForm } from "@/lib/field-validation"
+import { noReceiptFromExtra } from "@/lib/no-receipt"
 import { totalAfterManualGst } from "@/lib/gst-total"
 import type { DepartmentSplit } from "@/lib/gl-resolve"
 import type { GlOption, GlPicker } from "@/lib/gl-options"
@@ -150,8 +151,11 @@ export default function TransactionEditForm({
 
   return (
     <form action={saveAction} className="space-y-4">
-      <DocumentKindTag value={(formData as { documentKind?: unknown }).documentKind} />
-      <input type="hidden" name="documentKind" value={String((formData as { documentKind?: unknown }).documentKind ?? "")} />
+      <DocumentClassField
+        documentKind={(formData as { documentKind?: unknown }).documentKind}
+        reason={noReceiptFromExtra(transaction.extra).reason}
+        note={noReceiptFromExtra(transaction.extra).note}
+      />
       <input type="hidden" name="transactionId" value={transaction.id} />
 
       <FormInput

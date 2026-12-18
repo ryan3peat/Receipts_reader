@@ -87,7 +87,10 @@ export function AppSidebar({
   const closeMobile = () => setOpenMobile(false)
   const { notification } = useNotification()
   const accountTitle = config.app.title
-  const accountSubtitle = isSelfHosted ? `Version ${config.app.version}` : profile.name || profile.email
+  const versionLabel = `Version ${config.app.version}`
+  const accountSubtitle = isSelfHosted
+    ? versionLabel
+    : [profile.name || profile.email, versionLabel].filter(Boolean).join(" · ")
 
   // Hide sidebar on mobile when clicking an item
   useEffect(() => {

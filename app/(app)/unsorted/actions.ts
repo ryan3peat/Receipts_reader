@@ -1,6 +1,7 @@
 "use server"
 
 import { readableFormError, transactionFormSchema } from "@/forms/transactions"
+import { noReceiptSaveError } from "@/lib/no-receipt"
 import { getActor } from "@/lib/access"
 import { ActionState } from "@/lib/actions"
 import { glPatchFromForm } from "@/lib/gl-submission"
@@ -64,6 +65,9 @@ export async function saveFileAsTransactionAction(
 
     const gl = await glPatchFromForm(formData, "create")
     if (!gl.ok) return { success: false, error: gl.error }
+
+    const noReceiptError = noReceiptSaveError(validatedForm.data)
+    if (noReceiptError) return { success: false, error: noReceiptError }
 
     const forceSave = formData.get("forceSave") === "true"
     const transactionData = { ...validatedForm.data, ...gl.patch }

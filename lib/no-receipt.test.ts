@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chargeNeedsReceipt, parseNoReceipt } from "./no-receipt"
+import { chargeNeedsReceipt, noReceiptSaveError, parseNoReceipt } from "./no-receipt"
 
 describe("parseNoReceipt", () => {
   it("accepts the fixed reasons and ignores a note", () => {
@@ -20,6 +20,15 @@ describe("parseNoReceipt", () => {
 
   it("rejects an unknown reason", () => {
     expect(parseNoReceipt("personal", "")).toEqual({ ok: false, error: "Choose a reason." })
+  })
+})
+
+describe("noReceiptSaveError", () => {
+  it("asks for a reason only when the document is No receipt", () => {
+    expect(noReceiptSaveError({ documentKind: "invoice" })).toBeNull()
+    expect(noReceiptSaveError({ documentKind: "no_receipt" })).toBe("Choose a reason.")
+    expect(noReceiptSaveError({ documentKind: "no_receipt", noReceiptReason: "refund" })).toBeNull()
+    expect(noReceiptSaveError({ documentKind: "No receipt", noReceiptReason: "other" })).toBe("Type the reason.")
   })
 })
 

@@ -7,6 +7,7 @@ import { getCurrentUser, isSubscriptionExpired } from "@/lib/auth"
 import { missingRequiredFormFieldNames } from "@/lib/field-validation"
 import { glPatchFromForm } from "@/lib/gl-submission"
 import { scheduleRematchForTransaction } from "@/lib/schedule-rematch"
+import { noReceiptSaveError } from "@/lib/no-receipt"
 import { isManualTransactionStatus } from "@/lib/transaction-status"
 import {
   getDirectorySize,
@@ -53,6 +54,9 @@ export async function createTransactionAction(
 
     const gl = await glPatchFromForm(formData, "create")
     if (!gl.ok) return { success: false, error: gl.error }
+
+    const noReceiptError = noReceiptSaveError(validatedForm.data)
+    if (noReceiptError) return { success: false, error: noReceiptError }
 
     const forceSave = formData.get("forceSave") === "true"
     const transactionData = { ...validatedForm.data, ...gl.patch } as TransactionData
@@ -111,6 +115,9 @@ export async function saveTransactionAction(
 
     const gl = await glPatchFromForm(formData, "update")
     if (!gl.ok) return { success: false, error: gl.error }
+
+    const noReceiptError = noReceiptSaveError(validatedForm.data)
+    if (noReceiptError) return { success: false, error: noReceiptError }
 
     // Only Accounts choose the CC user. An empty choice clears it.
     const ccChoice = formData.get("ccUserId")
