@@ -1,3 +1,5 @@
+import { normalizeDocumentKind } from "@/lib/document-kind"
+
 export const NO_RECEIPT_REASONS = ["refund", "tolls", "transaction_fee", "lost_receipt", "other"] as const
 
 export type NoReceiptReason = (typeof NO_RECEIPT_REASONS)[number]
@@ -33,6 +35,26 @@ export function parseNoReceipt(
     return { ok: true, reason, note: typed }
   }
   return { ok: true, reason, note: null }
+}
+
+export function noReceiptFromExtra(extra: unknown): { reason: string; note: string } {
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) return { reason: "", note: "" }
+  const bag = extra as Record<string, unknown>
+  return {
+    reason: typeof bag.noReceiptReason === "string" ? bag.noReceiptReason : "",
+    note: typeof bag.noReceiptNote === "string" ? bag.noReceiptNote : "",
+  }
+}
+
+/** Empty when the document is not marked No receipt, otherwise the reason error. */
+export function noReceiptSaveError(data: {
+  documentKind?: unknown
+  noReceiptReason?: unknown
+  noReceiptNote?: unknown
+}): string | null {
+  if (normalizeDocumentKind(data.documentKind) !== "no_receipt") return null
+  const parsed = parseNoReceipt(data.noReceiptReason, data.noReceiptNote)
+  return parsed.ok ? null : parsed.error
 }
 
 /** A card purchase still needs a receipt until one is attached or the cardholder marks a reason. */

@@ -7,6 +7,7 @@ import { FormSelectCurrency } from "@/components/forms/select-currency"
 import { FormSelectProject } from "@/components/forms/select-project"
 import { FormSelectType } from "@/components/forms/select-type"
 import { FormInput, FormTextarea } from "@/components/forms/simple"
+import { DocumentClassField } from "@/components/transactions/document-class-field"
 import { Button } from "@/components/ui/button"
 import type { GlOption, GlPicker } from "@/lib/gl-options"
 import { Currency, Project } from "@/prisma/client"
@@ -55,6 +56,7 @@ export default function TransactionCreateForm({
 
   return (
     <form action={createAction} className="space-y-4">
+      <DocumentClassField documentKind="" />
       <FormInput title="Name" name="name" defaultValue={formData.name} />
 
       <FormInput title="Merchant" name="merchant" defaultValue={formData.merchant} />

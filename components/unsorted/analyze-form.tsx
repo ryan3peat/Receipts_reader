@@ -12,7 +12,7 @@ import ToolWindow from "@/components/agents/tool-window"
 import { FormError } from "@/components/forms/error"
 import { FormSelectCategory } from "@/components/forms/select-category"
 import { FormSelectCurrency } from "@/components/forms/select-currency"
-import { DocumentKindTag } from "@/components/transactions/document-kind-tag"
+import { DocumentClassField } from "@/components/transactions/document-class-field"
 import { GlDepartmentPicker } from "@/components/transactions/gl-department-picker"
 import { LineItemsEditor } from "@/components/transactions/line-items-editor"
 import { OnBehalfFields, type OnBehalfChoices } from "@/components/unsorted/on-behalf-fields"
@@ -594,8 +594,7 @@ export default function AnalyzeForm({
               </div>
             )}
 
-            <DocumentKindTag value={(formData as { documentKind?: unknown }).documentKind} />
-            <input type="hidden" name="documentKind" value={String((formData as { documentKind?: unknown }).documentKind ?? "")} />
+            <DocumentClassField documentKind={(formData as { documentKind?: unknown }).documentKind} />
             <input type="hidden" name="fileId" value={file.id} />
             <input type="hidden" name="description" value={formData.description || formData.name} />
             <input type="hidden" name="type" value={formData.type} />
