@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db"
 import type { DepartmentSplit } from "@/lib/gl-resolve"
+import { normalizeInvoiceNumber } from "@/lib/invoice-number"
 import { COMPUTED_FIELD_CODES } from "@/models/defaults-data"
 import {
   isTransactionStatus,
@@ -218,8 +219,27 @@ export const getTransactionsByFileId = cache(async (fileId: string, userId: stri
   return await prisma.transaction.findMany({ where })
 })
 
-// --- 1. New Dedicated Deduplication Function ---
-export const findDuplicateTransaction = async (userId: string, data: TransactionData) => {
+export type DuplicateMatch = {
+  transaction: Transaction
+  match: "invoice" | "details"
+}
+
+// Same invoice number wins over the date, amount, and merchant check. A document with no number still uses that check.
+export const findDuplicateTransaction = async (
+  userId: string,
+  data: TransactionData
+): Promise<DuplicateMatch | null> => {
+  const invoiceNumber = normalizeInvoiceNumber(data.invoiceNumber)
+  if (invoiceNumber) {
+    const byInvoice = await prisma.transaction.findFirst({
+      where: {
+        userId,
+        extra: { path: ["invoiceNumberKey"], equals: invoiceNumber },
+      },
+    })
+    if (byInvoice) return { transaction: byInvoice, match: "invoice" }
+  }
+
   const { standard } = await splitTransactionDataExtraFields(data, userId)
   const currencyCode = standard.currencyCode || "USD"
 
@@ -234,7 +254,7 @@ export const findDuplicateTransaction = async (userId: string, data: Transaction
       },
     })
 
-    return existingTransaction
+    if (existingTransaction) return { transaction: existingTransaction, match: "details" }
   }
 
   return null
@@ -413,6 +433,9 @@ const splitTransactionDataExtraFields = async (
   if (data.splitMode === "line_items" || data.splitMode === "percent") {
     extra.splitMode = data.splitMode
   }
+
+  const invoiceNumber = normalizeInvoiceNumber(extra.invoiceNumber)
+  if (invoiceNumber) extra.invoiceNumberKey = invoiceNumber
 
   return { standard, extra: extra as Prisma.InputJsonValue }
 }

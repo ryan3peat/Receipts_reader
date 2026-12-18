@@ -13,5 +13,6 @@ export type ActionState<T> = {
     existingTransaction: Transaction
     newTransactionData: Record<string, unknown>
     resumeIndex?: number
+    match?: "invoice" | "details"
   }
 }

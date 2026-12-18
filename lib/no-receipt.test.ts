@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest"
+import { chargeNeedsReceipt, parseNoReceipt } from "./no-receipt"
+
+describe("parseNoReceipt", () => {
+  it("accepts the fixed reasons and ignores a note", () => {
+    expect(parseNoReceipt("refund", "ignored")).toEqual({ ok: true, reason: "refund", note: null })
+    expect(parseNoReceipt("tolls", "")).toEqual({ ok: true, reason: "tolls", note: null })
+    expect(parseNoReceipt("transaction_fee", "")).toEqual({ ok: true, reason: "transaction_fee", note: null })
+    expect(parseNoReceipt("lost_receipt", "")).toEqual({ ok: true, reason: "lost_receipt", note: null })
+  })
+
+  it("requires text for Other", () => {
+    expect(parseNoReceipt("other", "   ")).toEqual({ ok: false, error: "Type the reason." })
+    expect(parseNoReceipt("other", "Hotel reversed the charge")).toEqual({
+      ok: true,
+      reason: "other",
+      note: "Hotel reversed the charge",
+    })
+  })
+
+  it("rejects an unknown reason", () => {
+    expect(parseNoReceipt("personal", "")).toEqual({ ok: false, error: "Choose a reason." })
+  })
+})
+
+describe("chargeNeedsReceipt", () => {
+  it("stops asking once a reason is saved", () => {
+    expect(chargeNeedsReceipt({ kind: "purchase", transactionId: null, noReceiptReason: null })).toBe(true)
+    expect(chargeNeedsReceipt({ kind: "purchase", transactionId: null, noReceiptReason: "tolls" })).toBe(false)
+    expect(chargeNeedsReceipt({ kind: "purchase", transactionId: "tx", noReceiptReason: null })).toBe(false)
+    expect(chargeNeedsReceipt({ kind: "fee", transactionId: null, noReceiptReason: null })).toBe(false)
+  })
+})

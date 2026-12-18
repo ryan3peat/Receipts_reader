@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   field: { findMany: vi.fn(), findFirst: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
+  setting: { findUnique: vi.fn(), update: vi.fn() },
 }))
 
-vi.mock("@/lib/db", () => ({ prisma: { field: mocks.field } }))
+vi.mock("@/lib/db", () => ({ prisma: { field: mocks.field, setting: mocks.setting } }))
 
 import { DEFAULT_FIELDS } from "@/models/defaults-data"
 import { ensureDefaultFields } from "@/models/defaults"
@@ -14,9 +15,20 @@ beforeEach(() => {
   mocks.field.upsert.mockResolvedValue({ id: "field" })
   mocks.field.findFirst.mockResolvedValue(null)
   mocks.field.updateMany.mockResolvedValue({ count: 0 })
+  mocks.setting.findUnique.mockResolvedValue(null)
+  mocks.setting.update.mockResolvedValue({})
 })
 
 describe("ensureDefaultFields", () => {
+  it("asks the model for the invoice number", () => {
+    expect(DEFAULT_FIELDS.find((field) => field.code === "invoiceNumber")).toMatchObject({
+      name: "Invoice Number",
+      isExtra: true,
+      isVisibleInAnalysis: true,
+      isRequired: false,
+    })
+  })
+
   it("includes Net Amount after GST in the default column list", () => {
     expect(DEFAULT_FIELDS.find((field) => field.code === "netAmountAfterGst")?.name).toBe("Net Amount after GST")
   })
@@ -67,6 +79,24 @@ describe("ensureDefaultFields", () => {
     await ensureDefaultFields("user-1")
 
     expect(mocks.field.upsert).not.toHaveBeenCalled()
+  })
+
+  it("adds the invoice number rule to an analyse prompt that does not have it", async () => {
+    mocks.field.findMany.mockResolvedValue(DEFAULT_FIELDS.map((field) => ({ code: field.code })))
+    mocks.setting.findUnique.mockResolvedValue({
+      value: "- If you cannot find a value, leave it blank. Never make up a merchant.",
+    })
+
+    await ensureDefaultFields("user-1")
+
+    expect(mocks.setting.update).toHaveBeenCalledWith({
+      where: { userId_code: { userId: "user-1", code: "prompt_analyse_new_file" } },
+      data: {
+        value: expect.stringContaining(
+          "invoiceNumber is the invoice or receipt number printed on the document"
+        ),
+      },
+    })
   })
 
   it("renames Issued At / Invoice Date to Transaction Date when still on an old label", async () => {

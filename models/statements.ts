@@ -1,7 +1,9 @@
+import { chargeNeedsReceipt, noReceiptLabel } from "@/lib/no-receipt"
 import {
   asDay,
   matchStatementLines,
   resolveVatCents,
+  sapRowForNoReceipt,
   sapRowsForReceipts,
   sapRowsForStatement,
   type LineKind,
@@ -268,6 +270,9 @@ export async function rowsForStatement(statementId: string, userId: string) {
   const rows = statement.lines.flatMap((line) => {
     const purchase = purchasesFromLines([line])[0]
     if (purchase.kind !== "purchase") return []
+    if (!line.transactionId && line.noReceiptReason) {
+      return [sapRowForNoReceipt(purchase, noReceiptLabel(line.noReceiptReason), line.noReceiptNote, catalog.dimension)]
+    }
     const receipt = line.transactionId ? byId.get(line.transactionId) : null
     return sapRowsForStatement([purchase], receipt ? [receipt] : [], catalog)
   })
@@ -309,7 +314,7 @@ export async function latestMissingForEmployee(userId: string, employeeId: strin
   const matched = await Promise.all(sameUpload.map((statement) => rematchStatement(statement.id, userId)))
   const lines = matched
     .flatMap((statement) => statement?.lines ?? [])
-    .filter((line) => line.kind === "purchase" && !line.transactionId)
+    .filter((line) => chargeNeedsReceipt(line))
     .sort((left, right) => (left.postedOn?.getTime() ?? 0) - (right.postedOn?.getTime() ?? 0))
   return { periodLabel: latest.periodLabel, lines }
 }
